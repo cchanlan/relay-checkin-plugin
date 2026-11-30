@@ -1,3 +1,5 @@
+import { promisify } from 'node:util'
+import { gunzip, inflate, brotliDecompress } from 'node:zlib'
 import { getConfig } from '../config.js'
 import { assertSafeRequestUrl } from '../url-security.js'
 import { logger } from '../../host/index.js'
@@ -58,6 +60,29 @@ export function proxySetupHint(host = '') {
   return `请主人把 proxy.url 换成另一个非机房的代理后重试${panel}`
 }
 
+const responseDecoders = {
+  gzip: promisify(gunzip),
+  'x-gzip': promisify(gunzip),
+  deflate: promisify(inflate),
+  br: promisify(brotliDecompress)
+}
+
+/** node:https does not transparently decode compressed responses like fetch does. */
+export async function decodeProxyResponse(buffer, contentEncoding = '') {
+  const encodings = String(contentEncoding).toLowerCase().split(',').map(s => s.trim()).filter(s => s && s !== 'identity')
+  let decoded = buffer
+  for (const encoding of encodings.reverse()) {
+    const decode = responseDecoders[encoding]
+    if (!decode) throw new Error('代理响应使用了不支持的压缩格式')
+    try {
+      decoded = await decode(decoded, { maxOutputLength: 8 * 1024 * 1024 })
+    } catch {
+      throw new Error('代理响应解压失败，请稍后重试')
+    }
+  }
+  return decoded.toString('utf8')
+}
+
 let proxyAgentCache = null
 
 /**
@@ -103,8 +128,15 @@ async function proxiedRequest(url, { method, headers, body, timeoutMs, proxyUrl 
     const req = httpsRequest(url, { method, headers, agent }, res => {
       const chunks = []
       res.on('data', c => chunks.push(c))
-      res.on('end', () => {
-        const text = Buffer.concat(chunks).toString('utf8')
+      res.on('error', err => finish(reject, err))
+      res.on('end', async () => {
+        let text
+        try {
+          text = await decodeProxyResponse(Buffer.concat(chunks), res.headers['content-encoding'])
+        } catch (err) {
+          finish(reject, err)
+          return
+        }
         let json = null
         try {
           json = JSON.parse(text)

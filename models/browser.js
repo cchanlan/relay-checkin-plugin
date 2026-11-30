@@ -1214,14 +1214,16 @@ export async function navigateForTurnstile(page, targetUrl) {
  * session 属于具体用户，不能进入按 host 共享的缓存；调用方应自行拼接当前账号的 session。
  * @returns {Promise<{cookieHeader: string}|{wafBlocked: true}>}
  */
-export async function fetchWafCookies(account) {
+export async function fetchWafCookies(account, { sessionCookie = true } = {}) {
   const cfg = getConfig()
   const host = new URL(account.baseUrl).hostname
   return await withPage(host, async page => {
-    await withTimeout(
-      page.setCookie({ name: 'session', value: account.token, domain: host, path: '/' }),
-      15000, '注入 session cookie 超时（浏览器无响应）'
-    )
+    if (sessionCookie) {
+      await withTimeout(
+        page.setCookie({ name: 'session', value: account.token, domain: host, path: '/' }),
+        15000, '注入 session cookie 超时（浏览器无响应）'
+      )
+    }
     logger.info(`[relay-checkin-plugin] 正在打开 ${account.baseUrl}（取 WAF cookie）`)
     await withTimeout(
       page.goto(account.baseUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }),

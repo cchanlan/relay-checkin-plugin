@@ -252,7 +252,7 @@ try {
     routes = { 'GET https://sub2guard.test/api/v1/settings/public': { body: { code: 0, data: { site_name: 'normal', registration_enabled: true, turnstile_enabled: false } } } }
     assert.equal((await registry.probeSub2apiSite('https://sub2guard.test')).ok, true)
     assert.equal(registry.preferredBindingForHost('agentrouter.org'), 'email')
-    assert.equal(registry.preferredBindingForHost('anyrouter.top'), 'cookie')
+    assert.equal(registry.preferredBindingForHost('anyrouter.top'), 'token')
     assert.equal(registry.preferredBindingForHost('up.x666.me'), 'cookie')
     assert.equal(registry.getAccountAdapter({ baseUrl:'https://sub2guard.test',type:'sub2api' }).type, 'sub2api')
   })

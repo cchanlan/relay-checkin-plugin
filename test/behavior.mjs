@@ -798,7 +798,7 @@ try {
   cfgNow.browser.enable = false
   routes = { 'GET https://anyrouter.top/api/user/self': { status: 200, body: null } }
   try {
-    const result = await skipBrowserAdapter.userInfo({ name: 'anyrouter.top', baseUrl: 'https://anyrouter.top', token: 'TEST' }, { allowBrowser: false })
+    const result = await skipBrowserAdapter.userInfo({ name: 'anyrouter.top', baseUrl: 'https://anyrouter.top', token: 'TEST', authMode: 'token' }, { allowBrowser: false })
     assert.equal(result.ok, false)
     assert.match(result.msg, /本次不打开浏览器/)
   } finally { cfgNow.browser.enable = skipBrowserEnable }
@@ -1287,22 +1287,23 @@ try {
 
   // ---- 8. AnyRouter：浏览器只负责取 WAF cookie，接口调用走普通 HTTP ----
   const anyrouter = (await import('../models/adapters/anyrouter.js')).default
-  const AR2 = { name: 'anyrouter.top', baseUrl: 'https://anyrouter.top', type: 'anyrouter', token: 'S', siteUserId: 8 }
+  const AR2 = { name: 'anyrouter.top', baseUrl: 'https://anyrouter.top', type: 'anyrouter', authMode: 'token', token: 'S', siteUserId: 8 }
   let sentCookie = null
   routes = {
     'GET https://anyrouter.top/api/user/self': opts => {
       sentCookie = opts.headers?.Cookie
+      assert.equal(opts.headers?.Authorization, 'Bearer S')
       return { status: 200, body: { success: true, data: { id: 8, username: 'a', quota: 2500000, used_quota: 0 } } }
     }
   }
   const arInfo = await anyrouter.userInfo(AR2)
   assert.equal(arInfo.ok, true, '纯 HTTP 可用时不应启动浏览器')
   assert.equal(arInfo.balanceText, '$5.00')
-  assert.equal(sentCookie, 'session=S', '无 WAF cookie 缓存时直接用 session 请求')
+  assert.equal(sentCookie, undefined, '升级后用 Bearer，不得把访问令牌当 session')
 
   // WAF cookie 按 host 共享时也不能把上一个用户的 session 带给下一个用户。
   const isolatedHeaders = anyrouter.buildHeaders(
-    { token: 'SECOND_SESSION', siteUserId: 9 },
+    { baseUrl: 'https://legacy.anyrouter.example', token: 'SECOND_SESSION', siteUserId: 9 },
     'session=FIRST_SESSION; acw_sc__v2=WAF_VALUE'
   )
   assert.equal(

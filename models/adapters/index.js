@@ -9,7 +9,14 @@ import apikeycasa from './apikeycasa.js'
 import { request } from './common.js'
 import { normalizeAndValidateBaseUrl } from '../url-security.js'
 import { isApikeyCasaHost, isApikeyCasaSite, APIKEY_CASA_AUTH_HINT } from '../apikeycasa-policy.js'
-export { isApikeyCasaHost, isApikeyCasaSite, bindingRestrictionForSite, APIKEY_CASA_AUTH_HINT } from '../apikeycasa-policy.js'
+import { bindingRestrictionForSite as casaBindingRestriction } from '../apikeycasa-policy.js'
+import { isNewApiAnyRouterHost, isNewApiAnyRouterSite, anyRouterBindingRestriction, ANYROUTER_AUTH_HINT } from '../anyrouter-policy.js'
+export { isApikeyCasaHost, isApikeyCasaSite, APIKEY_CASA_AUTH_HINT } from '../apikeycasa-policy.js'
+export { isNewApiAnyRouterHost, isNewApiAnyRouterSite, ANYROUTER_AUTH_HINT } from '../anyrouter-policy.js'
+
+export function bindingRestrictionForSite(site, kind) {
+  return anyRouterBindingRestriction(site, kind) || casaBindingRestriction(site, kind)
+}
 
 const adapters = { newapi, veloera, generic, agentrouter, anyrouter, sub2api, mint, apikeycasa }
 
@@ -26,6 +33,8 @@ const restrictedApikeyCasa = {
 
 /** 旧错误类型不能继续邮箱登录/续期或探测通用签到；保留条目，明确要求重绑。 */
 export function getAccountAdapter(account) {
+  // Preserve saved rows, but route both old session and newly bound token rows through the migrated adapter.
+  if (isNewApiAnyRouterSite(account)) return anyrouter
   if (isApikeyCasaSite(account)) {
     return account.type === 'apikeycasa' && (!account.authMode || ['token', 'email'].includes(account.authMode))
       ? apikeycasa : restrictedApikeyCasa
@@ -59,7 +68,7 @@ export function isMintHost(host) {
  * apikey.casa 的令牌入口保留专用验证，邮箱入口独立登录；普通 new-api/Veloera 返回 null，继续自动探测。
  */
 export function preferredBindingForHost(host) {
-  if (isApikeyCasaSite({ host })) return 'token'
+  if (isApikeyCasaSite({ host }) || isNewApiAnyRouterHost(host)) return 'token'
   const type = cookieTypeForHost(host)
   if (type === 'anyrouter') return 'cookie'
   if (type === 'agentrouter') return 'email'
@@ -81,7 +90,7 @@ export function normalizeBaseUrl(input) {
  * @returns {Promise<{ok: boolean, siteName?: string, turnstileEnabled?: boolean}>}
  */
 export async function probeSub2apiSite(baseUrl) {
-  if (isApikeyCasaSite({ baseUrl })) return { ok: false }
+  if (isApikeyCasaSite({ baseUrl }) || isNewApiAnyRouterSite({ baseUrl })) return { ok: false }
   try {
     const res = await request(`${baseUrl}/api/v1/settings/public`)
     const data = res.json?.data
@@ -105,6 +114,7 @@ export async function probeSub2apiSite(baseUrl) {
  * 签到接口要求网页会话的魔改站）。能则返回 newapi 会话账号探测结果。
  */
 export async function probeSessionAccount(baseUrl, session, siteUserId) {
+  if (isNewApiAnyRouterSite({ baseUrl })) return { ok: false, msg: ANYROUTER_AUTH_HINT }
   if (isApikeyCasaSite({ baseUrl })) return { ok: false, msg: APIKEY_CASA_AUTH_HINT }
   const account = { baseUrl, token: session, siteUserId, authMode: 'session' }
   try {
@@ -124,6 +134,10 @@ export async function probeSessionAccount(baseUrl, session, siteUserId) {
 export async function probeAccount(baseUrl, token, siteUserId) {
   let host
   try { host = new URL(baseUrl).hostname } catch { host = '' }
+  if (isNewApiAnyRouterHost(host)) {
+    const info = await anyrouter.userInfo({ baseUrl, token, siteUserId, authMode: 'token' })
+    return info.ok ? { ok: true, type: 'anyrouter', info } : { ok: false, msg: info.msg }
+  }
   if (isApikeyCasaHost(host)) {
     const info = await apikeycasa.userInfo({ baseUrl, token, siteUserId })
     return info.ok ? { ok: true, type: 'apikeycasa', info } : { ok: false, msg: info.msg }
