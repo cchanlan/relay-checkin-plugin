@@ -778,14 +778,15 @@ export class RelayCheckinCore {
     }
 
     // Sub2API 站点域名任意，只能问一次公开配置接口。它没有 new-api 的令牌体系，
-    // 直接走令牌绑定只会得到「令牌验证失败」这种看不懂的报错，先引导到邮箱绑定。
+    // 直接走令牌绑定只会得到「令牌验证失败」这种看不懂的报错，先引导到邮箱或刷新令牌绑定。
     if (site && !isApikeyCasaSite(site)) {
       const probe = await probeSub2apiSite(site.baseUrl).catch(() => ({ ok: false }))
       if (probe.ok) {
         if (args.length > 1) await this.recallIfGroup()
         await this.reply(
           `检测到 ${site.host} 是 Sub2API 站点${probe.siteName ? `（${probe.siteName.trim()}）` : ''}，` +
-          `它没有系统访问令牌，请改用：\n#中转添加邮箱 ${site.baseUrl}\n随后私聊发送：邮箱 登录密码`
+          `它没有系统访问令牌，可选择：\n#中转添加邮箱 ${site.baseUrl}\n随后私聊发送：邮箱 登录密码\n` +
+          `若用 L 站等第三方登录：\n#中转添加刷新令牌 ${site.baseUrl}\n随后私聊发送浏览器里的 refresh_token；无需填写用户 ID`
         )
         return true
       }

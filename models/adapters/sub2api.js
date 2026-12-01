@@ -35,6 +35,9 @@ const API = '/api/v1'
 const EXPIRY_SAFETY_MS = 5 * 60 * 1000
 
 // 探测顺序：新版在前。命中后按 host 缓存，避免每轮签到都白打一次 404
+const USER_CHECKIN_SHAPE = {
+  name: 'user', kind: 'user', statusPath: '/user/checkin', claimPath: '/user/checkin'
+}
 const CHECKIN_SHAPES = [
   { name: 'v2', statusPath: '/checkin/status', attemptPath: '/checkin/attempt', claimPath: '/checkin' },
   { name: 'v1', statusPath: '/check-in/status', attemptPath: '', claimPath: '/check-in' },
@@ -47,7 +50,9 @@ const CHECKIN_SHAPES = [
     beginPath: '/tbe-sponsor-checkin/normal/begin',
     attemptPath: '',
     claimPath: '/tbe-sponsor-checkin/normal/claim'
-  }
+  },
+  // 星驰等定制版：同一路径 GET 查状态、POST 领取，不需要签到验证码。
+  USER_CHECKIN_SHAPE
 ]
 const CHATFLOWS_SHAPE = {
   name: 'chatflows', kind: 'chatflows', apiPrefix: '/api',
@@ -136,6 +141,7 @@ async function ensureToken(account, { forceRenew = false, allowBrowser = true } 
   // 1) refresh_token 纯 HTTP 续期
   const renewed = await renewByRefreshToken(account)
   if (renewed.ok) return { ok: true, token: renewed.token }
+  if (account.authMode === 'refresh' && !hasLogin(account)) return renewed
 
   // 2) 站点未开启验证码时用邮箱密码直接 HTTP 登录：省去浏览器过码的耗时与
   // 页面槽位占用；allowBrowser=false 的短超时场景同样适用
@@ -176,19 +182,45 @@ async function ensureToken(account, { forceRenew = false, allowBrowser = true } 
  * 用 refresh_token 换一对新凭据（纯 HTTP，不开浏览器）。
  * 站点每次都会轮换 refresh_token 并立刻作废旧值，所以换到就必须写回 account。
  */
+const refreshFlights = new WeakMap()
 async function renewByRefreshToken(account) {
+  if (refreshFlights.has(account)) return await refreshFlights.get(account)
+  const flight = refreshOnce(account)
+  refreshFlights.set(account, flight)
+  try {
+    return await flight
+  } finally {
+    if (refreshFlights.get(account) === flight) refreshFlights.delete(account)
+  }
+}
+
+async function refreshOnce(account) {
   if (!account.token) return { ok: false, msg: '没有可用的刷新令牌，请重新绑定该站点' }
-  const res = await request(apiUrl(account, '/auth/refresh'), {
-    method: 'POST',
-    body: { refresh_token: account.token }
-  })
-  const { ok, data, msg } = unwrap(res)
-  if (ok && data?.access_token) {
+  let res
+  try {
+    res = await request(apiUrl(account, '/auth/refresh'), {
+      method: 'POST', body: { refresh_token: account.token },
+      maxRetry: 0, retryBeforeSend: false, sensitive: true
+    })
+  } catch {
+    // 一次性令牌可能已被服务端消费，不能自动重发，也不能回显包含凭据的异常。
+    return { ok: false, msg: '刷新令牌续期未确认，请稍后重试；若已失效，请重新绑定刷新令牌' }
+  }
+  const { ok, data } = unwrap(res)
+  if (res.status >= 200 && res.status < 300 && ok
+    && typeof data?.access_token === 'string' && data.access_token.trim()
+    && typeof data.refresh_token === 'string' && data.refresh_token.trim()
+    && Number.isFinite(Number(data.expires_in)) && Number(data.expires_in) > 0) {
     applyTokens(account, data)
     return { ok: true, token: data.access_token }
   }
-  logger.info(`[relay-checkin-plugin] ${account.name} refresh_token 已失效（${msg || `HTTP ${res.status}`}）`)
-  return { ok: false, msg: msg || `刷新令牌无效 (HTTP ${res.status})` }
+  logger.info(`[relay-checkin-plugin] ${account.name} refresh_token 续期失败（HTTP ${res.status}）`)
+  return {
+    ok: false,
+    msg: res.status === 401 || res.status === 403
+      ? '刷新令牌已失效，请用「#中转添加刷新令牌 地址」重新绑定'
+      : '刷新令牌续期失败，请稍后重试'
+  }
 }
 
 // 站点公共设置按 host 缓存：验证码开关很少变动，避免每次登录都多一次请求。
@@ -289,14 +321,14 @@ function applyTokens(account, data) {
 /**
  * 带 access_token 发请求，遇 401/INVALID_TOKEN 自动续期重试一次
  */
-async function authed(account, path, { method = 'GET', body = null, allowBrowser = true, apiPrefix = API } = {}) {
+async function authed(account, path, { method = 'GET', body = null, allowBrowser = true, apiPrefix = API, retryBeforeSend = true, sensitive = false } = {}) {
   let auth = await ensureToken(account, { allowBrowser })
   if (!auth.ok) return { authFailed: true, msg: auth.msg }
 
   const send = token => request(apiUrl(account, path, apiPrefix), {
     method,
     headers: { Authorization: `Bearer ${token}` },
-    body
+    body, retryBeforeSend, sensitive
   })
 
   let res = await send(auth.token)
@@ -345,7 +377,9 @@ const adapter = {
   async getCheckinStatus(account) {
     const host = hostOf(account)
     const cached = checkinShapeCache.get(host)
-    const shapes = isChatflows(account) ? [CHATFLOWS_SHAPE] : (cached ? [cached] : CHECKIN_SHAPES)
+    const knownShapes = host.toLowerCase().replace(/\.$/, '') === 'xingchiapi.com'
+      ? [USER_CHECKIN_SHAPE] : CHECKIN_SHAPES
+    const shapes = isChatflows(account) ? [CHATFLOWS_SHAPE] : (cached ? [cached] : knownShapes)
     for (let i = 0; i < shapes.length; i++) {
       const shape = shapes[i]
       const isLast = i + 1 >= shapes.length
@@ -361,12 +395,13 @@ const adapter = {
       // 只有 404 才算「这个形态不对」，其余状态码都按当前形态解析
       if (res.status === 404 && !isLast) continue
       if (res.status === 404) return { supported: false }
-      if (!cached) {
+      const parsedStatus = shape.kind === 'user' ? parseUserCheckinStatus(res)
+        : shape.kind === 'chatflows' ? parseChatflowsStatus(res)
+        : shape.kind === 'tbe' ? parseTbeStatus(res) : parseCheckinStatus(res)
+      if (!cached && (shape.kind !== 'user' || parsedStatus.ok)) {
         checkinShapeCache.set(host, shape)
         logger.info(`[relay-checkin-plugin] ${host} 使用 ${shape.name} 版签到接口（${shape.apiPrefix || API}${shape.statusPath}）`)
       }
-      const parsedStatus = shape.kind === 'chatflows' ? parseChatflowsStatus(res)
-        : shape.kind === 'tbe' ? parseTbeStatus(res) : parseCheckinStatus(res)
       return { ...parsedStatus, shape }
     }
     return { supported: false }
@@ -403,6 +438,7 @@ const adapter = {
     const shape = status.shape || checkinShapeCache.get(hostOf(account)) || CHECKIN_SHAPES[1]
     if (shape.kind === 'tbe') return await tbeCheckin(account, shape, status)
     if (shape.kind === 'chatflows') return await chatflowsCheckin(account, shape)
+    if (shape.kind === 'user') return await userCheckin(account, shape)
     // 新版是三步：attempt 换 attempt_id → 过码 → 带 attempt_id + captcha_token 提交。
     // attempt 自带 expires_at 且服务端会校验 IP/上下文，所以取到就要尽快过码提交。
     let attemptId = ''
@@ -483,6 +519,56 @@ const adapter = {
   async renew(account) {
     return await renewByRefreshToken(account)
   }
+}
+
+/** 星驰等定制版：amount 是配置奖励；只有领取响应的 amount 能作为本次所得。 */
+function checkinAmount(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null
+  const n = Number(value)
+  return Number.isFinite(n) && n >= 0 ? n : null
+}
+
+export function parseUserCheckinStatus(res) {
+  const { ok, data } = unwrap(res)
+  const amount = checkinAmount(data?.amount)
+  if (res.status < 200 || res.status >= 300 || !ok
+    || typeof data?.enabled !== 'boolean' || typeof data.claimed_today !== 'boolean'
+    || (data.enabled && (amount == null || (!data.claimed_today && amount <= 0)))) {
+    return { supported: true, ok: false, msg: '站点签到状态返回异常，请稍后重试' }
+  }
+  return {
+    supported: true, ok: true, enabled: data.enabled, checked: data.claimed_today,
+    captchaRequired: false, awardText: null, balanceText: null
+  }
+}
+
+async function userCheckin(account, shape) {
+  let res
+  try {
+    // 与公开前端一致：不带 body。一次领取不自动重发，响应不明交给执行器只读复核。
+    res = await authed(account, shape.claimPath, {
+      method: 'POST', retryBeforeSend: false, sensitive: true
+    })
+  } catch {
+    return { ok: true, already: false, confirmed: false, uncertain: true, msg: '签到未确认，请稍后查询站点状态' }
+  }
+  if (res.authFailed) return { ok: false, already: false, msg: res.msg }
+  const { ok, data, reason } = unwrap(res)
+  if (reason === 'CHECKIN_ALREADY_CLAIMED' || res.status === 409) {
+    const state = await authed(account, shape.statusPath)
+    const status = state.authFailed ? null : parseUserCheckinStatus(state)
+    if (status?.ok && status.checked) return { ok: true, already: true, confirmed: true }
+    return { ok: false, already: false, msg: '站点未确认今日签到，请稍后查询' }
+  }
+  const status = parseUserCheckinStatus({ status: res.status, json: { code: ok ? 0 : -1, data: data?.status } })
+  const amount = checkinAmount(data?.amount)
+  if (status.ok && status.checked && amount != null) {
+    return { ok: true, already: false, confirmed: true, awardText: usd(amount), balanceText: null }
+  }
+  if (res.status === 401 || res.status === 403) return { ok: false, already: false, msg: '凭据无效，请重新绑定该站点' }
+  // 不转发任意站点 message，避免凭据或排障字段出现在结果图与日志中。
+  if (res.status >= 400 && res.status < 500) return { ok: false, already: false, msg: '站点未完成签到，请稍后重试' }
+  return { ok: true, already: false, confirmed: false, uncertain: true, msg: '签到未确认，请稍后查询站点状态' }
 }
 
 /** 自定义签到页 /checkin/：与主站共用 Bearer，接口不带 /v1。真机仅在 Linux/JiuLi 验证。 */

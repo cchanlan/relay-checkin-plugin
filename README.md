@@ -2,7 +2,7 @@
 
 中转站自动签到插件。手动签到 / 每日定时 / 余额查询，结果出图，数据按用户隔离，群内所有人可用。
 
-支持 **new-api、Veloera 及同源魔改站、AnyRouter、AgentRouter、Sub2API、apikey.casa、薄荷公益站**，站点类型自动识别。
+支持 **new-api、Veloera 及同源魔改站、AnyRouter、AgentRouter、Sub2API（含星驰 API）、apikey.casa、薄荷公益站**，站点类型自动识别。
 宿主支持 **TRSS-Yunzai**（OneBot v11）与 **[Yunzai NG](https://github.com/Yunzai-NG/yunzai-ng)**。
 
 > **本仓库基于 [Cat-bl/relay-checkin-plugin](https://github.com/Cat-bl/relay-checkin-plugin) 改造，独立维护、不同步上游**；
@@ -12,6 +12,7 @@
 
 - 同一份代码兼容 Yunzai NG（宿主依赖收进 `host/` 适配层）
 - 新增 **Sub2API** 站点与 `#中转添加刷新令牌`：邮箱密码或 refresh_token 绑定，续期不开浏览器
+- **星驰 API**（xingchiapi.com）：支持邮箱密码或 L 站登录后的 refresh_token 绑定，自动读取用户 ID、续期、签到与查询真实余额。
 - **ChatflowsAI**（ai.chatflowsai.com）：支持每日签到，自动签到独立安排在每天北京时间 **12:10 后**，其他站点保持原定时；午后重启可补签。手动 `#中转签到` 可领取站点当前周期奖励。
 - **apikey.casa**：支持邮箱密码自动登录和续期，也兼容 Auth token 绑定，每日签到与已签状态查询；奖励直接按美元显示，已签到不重复领取。
 - **UltraRouter**（ultrarouter.org）：支持每日签到、今日奖励与已签状态查询；已绑定账号无需重新添加。
@@ -115,7 +116,7 @@ NG 侧另有面板配置与 `ctx.cron` 定时（改 cron 立即生效），出�
 #中转添加cookie 站点地址 session  只认网页会话的魔改站
 #中转添加cookie 站点地址 auth_token值   薄荷公益站（up.x666.me），签到带转盘抽奖
 #中转添加邮箱 站点地址 邮箱 密码   AgentRouter / Sub2API / apikey.casa
-#中转添加刷新令牌 站点地址 令牌     Sub2API，过不去码时用
+#中转添加刷新令牌 站点地址 令牌     Sub2API，L 站登录或过不去码时用
 
 #中转签到 [序号]     不带序号签全部
 #中转查询           余额
@@ -163,6 +164,39 @@ NG 侧另有面板配置与 `ctx.cron` 定时（改 cron 立即生效），出�
 - 领取POST始终单次；响应丢失时只复查状态，无法确认则显示“抽奖未确认”。
 - 没有福利接口的站点保持原展示，探测结果缓存6小时；临时网络错误不会永久禁用探测。
 - 如果同时配置了跳过清单，命中的账号不执行每日抽奖；余额查询、账号列表不会触发抽奖。
+
+## 星驰 API（xingchiapi.com）
+
+星驰属于 Sub2API 定制站，邮箱登录和 L 站（linux.do）登录都能绑定。无需手填用户 ID，
+也无需 new-api 的「系统访问令牌」；插件会在登录或刷新凭据后，从个人信息接口读取账号 ID。
+
+**L 站登录推荐刷新令牌绑定**：
+
+1. 在浏览器登录 `https://xingchiapi.com/dashboard`。
+2. 按 F12 → Application（应用程序）→ Local Storage（本地存储）→ `https://xingchiapi.com`，复制 `refresh_token` 的值。
+   也可在控制台执行 `localStorage.getItem('refresh_token')` 读取；不要把引号一起复制。
+3. 复制后关闭这个站点的原登录标签页，避免网页自动刷新抢先消耗同一条一次性令牌。
+4. 私聊机器人发送 `#中转添加刷新令牌 https://xingchiapi.com`，再按提示单独发送令牌。
+   绑定时立即换发新凭据；原浏览器会话可能要求重新登录，以后不要重复使用已复制的旧值。
+
+**邮箱账号**可以私聊发送 `#中转添加邮箱 https://xingchiapi.com`，再按提示发送 `邮箱 登录密码`。
+插件优先刷新令牌，失效后可用保存的邮箱密码重新登录；登录开启人机验证时会使用浏览器过码。
+L 站账号无需先绑定邮箱，也无需把 L 站账号密码提供给插件。
+
+绑定成功后立即尝试签到，之后使用 `#中转签到 [序号]` 或已有的每日自动签到。
+`#中转查询`、`#中转列表` 只查询，不发起领取。
+星驰签到使用 `GET /api/v1/user/checkin` 读状态、`POST /api/v1/user/checkin` 领取，
+奖励与余额按站点返回的美元金额显示；已签或关闭签到不领取，响应丢失只复核状态，不自动重发领取。
+状态中的配置奖励不当作已领取金额，余额单独从个人信息读取。
+
+上游 Sub2API 的默认配置为：access token 24 小时、refresh token 30 天；
+每次刷新会作废旧 refresh token 并换发新值，新值从刷新时起重新计算有效期。
+所以正常每日运行通常可以持续续期超过 30 天，而非绑定 30 天后必定失效。
+**这些是上游默认值，星驰没有公开实际有效期配置，不能据此保证本站恰好为 30 天或永久有效。**
+停用超过站点的刷新令牌有效期、改密、撤销会话、管理员策略调整等，都可能要求重新绑定。
+刷新令牌只是随机凭据，本身不能解析出失效时间；登录响应的 `expires_in` 只描述 access token。
+参考上游 `backend/internal/config/config.go` 的 `jwt.refresh_token_expire_days` 与
+`backend/internal/service/auth_service.go` 的令牌轮换实现。
 
 ## apikey.casa
 
