@@ -58,6 +58,11 @@ const CHATFLOWS_SHAPE = {
   name: 'chatflows', kind: 'chatflows', apiPrefix: '/api',
   statusPath: '/checkin/status', claimPath: '/checkin'
 }
+// OmniAI 的签到是独立日历服务，与主站共用 Bearer，接口不带 /v1。
+const OMNIAI_SHAPE = {
+  name: 'omniai', kind: 'omniai', apiPrefix: '/api',
+  statusPath: '/checkin/status', claimPath: '/checkin'
+}
 const checkinShapeCache = new Map()
 
 // attempt 相关的失败都由服务端判定上下文（IP、指纹、有效期），重试没有意义，
@@ -379,13 +384,14 @@ const adapter = {
     const cached = checkinShapeCache.get(host)
     const knownShapes = host.toLowerCase().replace(/\.$/, '') === 'xingchiapi.com'
       ? [USER_CHECKIN_SHAPE] : CHECKIN_SHAPES
-    const shapes = isChatflows(account) ? [CHATFLOWS_SHAPE] : (cached ? [cached] : knownShapes)
+    const shapes = host.toLowerCase().replace(/\.$/, '') === 'sub.omniai.cc' ? [OMNIAI_SHAPE]
+      : isChatflows(account) ? [CHATFLOWS_SHAPE] : (cached ? [cached] : knownShapes)
     for (let i = 0; i < shapes.length; i++) {
       const shape = shapes[i]
       const isLast = i + 1 >= shapes.length
       let res
       try {
-        res = await authed(account, shape.statusPath, { apiPrefix: shape.apiPrefix })
+        res = await authed(account, shape.statusPath, { apiPrefix: shape.apiPrefix, sensitive: shape.kind === 'omniai' })
       } catch (err) {
         // 探测阶段的请求异常先让给下一个形态；到最后一个还失败才算真失败
         if (!isLast) continue
@@ -395,7 +401,8 @@ const adapter = {
       // 只有 404 才算「这个形态不对」，其余状态码都按当前形态解析
       if (res.status === 404 && !isLast) continue
       if (res.status === 404) return { supported: false }
-      const parsedStatus = shape.kind === 'user' ? parseUserCheckinStatus(res)
+      const parsedStatus = shape.kind === 'omniai' ? parseOmniaiStatus(res)
+        : shape.kind === 'user' ? parseUserCheckinStatus(res)
         : shape.kind === 'chatflows' ? parseChatflowsStatus(res)
         : shape.kind === 'tbe' ? parseTbeStatus(res) : parseCheckinStatus(res)
       if (!cached && (shape.kind !== 'user' || parsedStatus.ok)) {
@@ -436,6 +443,7 @@ const adapter = {
     }
 
     const shape = status.shape || checkinShapeCache.get(hostOf(account)) || CHECKIN_SHAPES[1]
+    if (shape.kind === 'omniai') return await omniaiCheckin(account, shape, status)
     if (shape.kind === 'tbe') return await tbeCheckin(account, shape, status)
     if (shape.kind === 'chatflows') return await chatflowsCheckin(account, shape)
     if (shape.kind === 'user') return await userCheckin(account, shape)
@@ -569,6 +577,60 @@ async function userCheckin(account, shape) {
   // 不转发任意站点 message，避免凭据或排障字段出现在结果图与日志中。
   if (res.status >= 400 && res.status < 500) return { ok: false, already: false, msg: '站点未完成签到，请稍后重试' }
   return { ok: true, already: false, confirmed: false, uncertain: true, msg: '签到未确认，请稍后查询站点状态' }
+}
+
+/** OmniAI：amount 未签时是预计奖励，已签时才是当日实际领取金额。 */
+export function parseOmniaiStatus(res) {
+  const { ok, data } = unwrap(res)
+  const amount = checkinAmount(data?.amount)
+  if (res.status !== 200 || !ok || typeof data?.enabled !== 'boolean'
+    || typeof data.checked_in !== 'boolean' || typeof data.can_checkin !== 'boolean'
+    || (data.can_checkin && (!data.enabled || data.checked_in))
+    || ((data.can_checkin || data.checked_in) && amount == null)) {
+    return { supported: true, ok: false, msg: '站点签到状态返回异常，请稍后重试' }
+  }
+  return {
+    supported: true, ok: true, enabled: data.enabled, checked: data.checked_in,
+    canCheckin: data.can_checkin, captchaRequired: false,
+    awardText: data.checked_in ? usd(amount) : null, balanceText: null
+  }
+}
+
+async function omniaiCheckin(account, shape, status) {
+  if (!status.canCheckin) return { ok: false, already: false, msg: '站点当前不可签到，请稍后重试' }
+  const uncertain = () => ({
+    ok: true, already: false, confirmed: false, uncertain: true,
+    msg: '签到未确认，请稍后查询站点状态'
+  })
+  let res
+  try {
+    // 按公开日历页面发送：Bearer、无请求体。结果不明时只读复核，不能自动重领。
+    res = await authed(account, shape.claimPath, {
+      method: 'POST', apiPrefix: shape.apiPrefix, retryBeforeSend: false, sensitive: true
+    })
+  } catch { return uncertain() }
+  if (res.authFailed) return { ok: false, already: false, msg: res.msg }
+  if (res.status === 409) {
+    try {
+      const state = await authed(account, shape.statusPath, { apiPrefix: shape.apiPrefix, sensitive: true })
+      const checked = state.authFailed ? null : parseOmniaiStatus(state)
+      if (checked?.ok && checked.checked) {
+        return { ok: true, already: true, confirmed: true, awardText: checked.awardText, balanceText: null }
+      }
+    } catch { return uncertain() }
+    return { ok: false, already: false, msg: '站点未确认今日签到，请稍后查询' }
+  }
+  const { ok, data } = unwrap(res)
+  const amount = checkinAmount(data?.amount)
+  if (res.status >= 200 && res.status < 300 && ok && amount != null) {
+    return { ok: true, already: false, confirmed: true, awardText: usd(amount), balanceText: null }
+  }
+  if (res.status === 401) return { ok: false, already: false, msg: '登录已失效，请重新绑定该站点' }
+  if (res.status === 403) return { ok: false, already: false, msg: '签到已暂停或账号无权签到，请到站点查看' }
+  if (res.status === 429) return { ok: false, already: false, msg: '签到过于频繁，请稍后重试' }
+  // 不回显站点任意 message；5xx 或畸形响应不能断言未领取，由执行器复核。
+  if (res.status >= 400 && res.status < 500) return { ok: false, already: false, msg: '站点未完成签到，请稍后重试' }
+  return uncertain()
 }
 
 /** 自定义签到页 /checkin/：与主站共用 Bearer，接口不带 /v1。真机仅在 Linux/JiuLi 验证。 */
