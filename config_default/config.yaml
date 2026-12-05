@@ -80,11 +80,12 @@ bind:
   groupRecallSec: 60
 
 # 代理设置（anyrouter.top 等站点国内网络无法直连时配置）
+# AgentRouter 遇到代理/滑动验证问题，可改用 https://ps.air-outer.com 直连，不要把 air-outer.com 加入代理白名单。
 proxy:
   # 代理地址，支持 http 代理（如 Clash: http://127.0.0.1:7890），可带账密 http://user:pass@host:port
   # 留空 = 不使用代理；无头和可见浏览器方案同样走此代理
   url: ""
-  # 需要走代理的站点域名关键字（按包含匹配）；留空数组 = 配置了代理后全部站点走代理
+  # 需要走代理的站点域名关键字（按包含匹配）；留空数组 = 配置代理后全部站点走代理；备用域名 air-outer.com 不应加入
   hosts:
     - anyrouter
     - agentrouter

@@ -686,7 +686,7 @@ try {
   console.log('OCR 解释器解析 OK')
 
   // ---- adapters/common ----
-  const { quotaToUsd, parseUserInfo, parseCheckinResult, classifyValidation, deriveAwardQuota, matchProxy } = await import('../models/adapters/common.js')
+  const { quotaToUsd, parseUserInfo, parseCheckinResult, classifyValidation, deriveAwardQuota, matchProxy, proxySetupHint } = await import('../models/adapters/common.js')
   // 代理域名匹配：hosts 关键字包含匹配；空数组 = 全部走代理；未配置 url = 不走
   const P = 'http://127.0.0.1:7890'
   assert.equal(matchProxy('anyrouter.top', { url: P, hosts: ['anyrouter'] }), P)
@@ -694,6 +694,14 @@ try {
   assert.equal(matchProxy('agentrouter.org', { url: P, hosts: [] }), P, '空 hosts 应全部走代理')
   assert.equal(matchProxy('anyrouter.top', { url: '', hosts: ['anyrouter'] }), null, '未配置代理地址不走代理')
   assert.equal(matchProxy('anyrouter.top', null), null)
+  const trssHost = createTrssHost()
+  installHost({ ...trssHost, getConfig: () => ({ proxy: { url: P, hosts: ['anyrouter', 'agentrouter'] } }) })
+  assert.equal(matchProxy('ps.air-outer.com', { url: P, hosts: ['anyrouter', 'agentrouter'] }), null, 'AgentRouter 国内备用域名应直连')
+  assert.match(proxySetupHint('agentrouter.org'), /https:\/\/ps\.air-outer\.com.*直连/u, '官方域名验证失败时应提示改用国内域名直连')
+  assert.match(proxySetupHint('https://ps.air-outer.com'), /无需为该站设置代理/u, '备用域名失败时不应引导用户加代理')
+  installHost({ ...trssHost, getConfig: () => ({ proxy: { url: P, hosts: [] } }) })
+  assert.match(proxySetupHint('ps.air-outer.com'), /proxy\.hosts 为空.*所有站点走代理/u, '全站代理场景应提示改为域名白名单')
+  installHost(trssHost)
   // 浏览器是否走显式代理由 proxy.useForBrowser 控制（TUN 模式需关掉避免环路）
   const { proxyForHost } = await import('../models/adapters/common.js')
   assert.equal(proxyForHost('anyrouter.top'), null, '默认未配置代理地址时不走代理')

@@ -12,6 +12,7 @@
 
 - 同一份代码兼容 Yunzai NG（宿主依赖收进 `host/` 适配层）
 - 新增 **Sub2API** 站点与 `#中转添加刷新令牌`：邮箱密码或 refresh_token 绑定，续期不开浏览器
+- **AgentRouter**（`agentrouter.org` / `*.air-outer.com`）：邮箱站内密码登录签到。官方域名遇到代理或滑动验证问题时，可用 `#中转添加邮箱 https://ps.air-outer.com` 重新绑定国内备用域名并直连。
 - **OmniAI**（sub.omniai.cc）：支持邮箱密码绑定、自动续期和独立日历签到；已签不重复领取，奖励按站点实际返回的美元额度显示。
 - **星驰 API**（xingchiapi.com）：支持邮箱密码或 L 站登录后的 refresh_token 绑定，自动读取用户 ID、续期、签到与查询真实余额。
 - **ChatflowsAI**（ai.chatflowsai.com）：支持每日签到，自动签到独立安排在每天北京时间 **12:10 后**，其他站点保持原定时；午后重启可补签。手动 `#中转签到` 可领取站点当前周期奖励。
@@ -291,10 +292,15 @@ skip:
 
 [跳过余额报告示例（模拟数据）](docs/images/skip-balance.png)
 
+## AgentRouter 代理 / 滑动验证问题
+
+若 `agentrouter.org` 因代理出口或滑动验证导致签到失败，可将账号改绑到国内备用域名 `https://ps.air-outer.com`：发送 `#中转添加邮箱 https://ps.air-outer.com`，按提示私聊补充邮箱和 AgentRouter 站内密码。备用域名 `*.air-outer.com` 应直连，不要加入 `proxy.hosts`，也不需要为 AgentRouter 设置代理。
+
+`proxy.hosts` 非空时只代理匹配的域名；若 `proxy.url` 已供其他站点使用，请保持域名白名单并确保不含 `air-outer.com`。注意：`proxy.hosts` 留空代表所有站点都走代理。
+
 ## 已知限制
 
-- 过不去的码只能换出口：机房 IP 常被判高风险（凭据照常签发、站点侧一律不通过，手动点也一样），
-  整站挂滑动验证（如阿里云 WAF）的站点纯 HTTP 与浏览器都过不去 —— 两者都要 `proxy.url` 配非机房出口
+- 一般站点若过不去滑动验证，可能是出口 IP 被判高风险；机房 IP 常被拦，通常要换合适出口。AgentRouter 请优先按上面的说明切换国内备用域名并直连。
 - Turnstile 升级到人工挑战时仍需接管，插件会把截图发出来
 - 未迁移的 AnyRouter 镜像等浏览器站余额可能使用缓存；anyrouter.top 使用访问令牌实时查询
 - 一次性 refresh_token 轮换后立刻落盘，但若同时手动操作可能撞车，重绑即可

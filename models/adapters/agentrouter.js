@@ -1,4 +1,4 @@
-import { request, parseUserInfo, isAliyunWafPage, proxySetupHint } from './common.js'
+import { request, parseUserInfo, isAliyunWafPage, proxySetupHint, hostOf } from './common.js'
 import { logger } from '../../host/index.js'
 
 /**
@@ -60,11 +60,9 @@ const adapter = {
     if (!json?.success || !json?.data) {
       if (isAliyunWafPage(res)) {
         logger.warn(`[relay-checkin-plugin] ${account.baseUrl} 的登录接口被阿里云 WAF 拦下`
-          + `（HTTP ${res.status}，返回滑块验证页而不是 JSON）：该站已开启滑动验证，`
-          + '纯 HTTP 与本机浏览器都过不去；换一个非数据中心出口（proxy.url）即可恢复，'
-          + 'Cookie 模式同样被拦，不是替代方案')
+          + `（HTTP ${res.status}，返回滑块验证页而不是 JSON）：${proxySetupHint(hostOf(account))}`)
       }
-      const reason = loginError(res.status, json, res)
+      const reason = loginError(res.status, json, res, hostOf(account))
       if (!isAliyunWafPage(res)) {
         logger.warn(`[relay-checkin-plugin] ${account.baseUrl} 邮箱登录未成功`
           + `（HTTP ${res.status}）：${reason}`)
@@ -115,10 +113,10 @@ const adapter = {
       headers: this.buildHeaders(account)
     })
     if (isAliyunWafPage(res)) {
+      const hint = proxySetupHint(hostOf(account))
       logger.warn(`[relay-checkin-plugin] ${account.baseUrl} 的用户接口被阿里云 WAF 拦下`
-        + `（HTTP ${res.status}，返回滑块验证页）：这台机器过不去该站的滑动验证，`
-        + '在 proxy.url 配置一个非数据中心出口后重试')
-      return { ok: false, already: false, msg: `站点已开启滑动验证，${proxySetupHint(res?.host || '')}` }
+        + `（HTTP ${res.status}，返回滑块验证页）：${hint}`)
+      return { ok: false, already: false, msg: `站点已开启滑动验证，${hint}` }
     }
     const info = parseUserInfo(res.json)
     if (!info.ok) return { ok: false, already: false, msg: info.msg || '登录信息验证失败，请重新绑定' }
@@ -170,11 +168,11 @@ async function readLoginAwardQuota(account) {
   }
 }
 
-export function loginError(status, json, response = null) {
+export function loginError(status, json, response = null, accountHost = '') {
   const msg = json?.message || json?.msg
   if (msg) return `登录失败：${msg}`
   // WAF 拦截页也是 HTTP 200，先认出来再谈状态码，否则用户只看到「响应异常」
-  if (isAliyunWafPage(response)) return `站点已开启滑动验证，${proxySetupHint(response?.host || '')}`
+  if (isAliyunWafPage(response)) return `站点已开启滑动验证，${proxySetupHint(response?.host || accountHost)}`
   if (status === 401 || status === 403) return `登录失败：邮箱或密码无效 (HTTP ${status})`
   if (status === 404) return '该站点没有邮箱登录接口'
   return `登录响应异常 (HTTP ${status})`

@@ -218,13 +218,13 @@ const schemas = [
   input(
     'proxy.url',
     '代理地址',
-    'anyrouter.top 等站点国内网络无法直连时配置。支持 http 代理，可带账密 http://user:pass@host:port；留空 = 不使用代理',
+    'anyrouter.top 等站点国内网络无法直连时配置。AgentRouter 遇到代理/滑块问题可改用 https://ps.air-outer.com 直连，不要为它配置代理。支持 http 代理，可带账密 http://user:pass@host:port；留空 = 不使用代理',
     'http://127.0.0.1:7890'
   ),
   tags(
     'proxy.hosts',
     '走代理的域名',
-    '需要走代理的站点域名关键字（按包含匹配），回车添加；留空 = 配置了代理后全部站点走代理'
+    '需要走代理的站点域名关键字（按包含匹配），回车添加；不要加入 AgentRouter 国内备用域名 air-outer.com；留空 = 配置了代理后全部站点走代理'
   ),
   sw(
     'proxy.useForBrowser',

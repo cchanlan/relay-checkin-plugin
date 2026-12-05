@@ -35,18 +35,49 @@ export function hostOf(account) {
 }
 
 /**
- * 出口被站点判高风险时，按当前配置给出唯一那一步该做的事。
- *
- * proxy.hosts 非空时它是白名单（见 matchProxy），默认只放行 anyrouter / agentrouter。
- * 所以「配了 proxy.url」不等于「这个站走了代理」：域名没进白名单的话该站仍是直连，
- * 让用户去换代理是白折腾，真正缺的是把域名加进 proxy.hosts。三种局面各有各的动作，
- * 不能共用一句话。
- * @param {string} host 站点域名，留空时提示里写成「该站」
+ * 识别 AgentRouter 官方域名与国内备用域名，统一给出直连建议。
+ */
+function normalizedProxyHost(value = '') {
+  let host = String(value || '').trim().toLowerCase()
+  try {
+    if (host.includes('://')) host = new URL(host).hostname.toLowerCase()
+    else if (host.includes('/')) host = new URL(`https://${host}`).hostname.toLowerCase()
+  } catch {}
+  return host.replace(/\.$/, '')
+}
+
+function isHostOrSubdomain(host, domain) {
+  return host === domain || host.endsWith(`.${domain}`)
+}
+
+/**
+ * 出口被站点判高风险时，按当前配置给出可执行的处理建议。
+ * AgentRouter 的 air-outer.com 备用域名用于国内直连，不要引导用户给它加代理。
+ * @param {string} host 站点域名或 URL
  */
 export function proxySetupHint(host = '') {
   const cfg = getConfig().proxy || {}
   const hosts = (Array.isArray(cfg.hosts) ? cfg.hosts : []).filter(Boolean)
   const named = String(host || '').trim()
+  const hostname = normalizedProxyHost(named)
+  const officialAgentRouter = isHostOrSubdomain(hostname, 'agentrouter.org')
+  const domesticAgentRouter = isHostOrSubdomain(hostname, 'air-outer.com')
+
+  if (officialAgentRouter) {
+    return 'AgentRouter 遇到代理或滑动验证问题时，可改用国内备用域名 https://ps.air-outer.com 重新绑定并直连；'
+      + '不要将 air-outer.com 加入 proxy.hosts。若其他站点仍需代理，proxy.hosts 不要留空（空列表代表全站代理）。'
+  }
+  if (domesticAgentRouter) {
+    if (cfg.url && !hosts.length) {
+      return 'AgentRouter 国内备用域名应直连；当前 proxy.hosts 为空会让所有站点走代理，请改为只列出需要代理的域名，且不要加入 air-outer.com。'
+    }
+    const matched = hosts.filter(h => hostname.includes(String(h).toLowerCase()))
+    if (matched.length) {
+      return `AgentRouter 国内备用域名应直连；请从 proxy.hosts 移除匹配关键字：${matched.join('、')}。`
+    }
+    return 'AgentRouter 国内备用域名应直连，无需为该站设置代理；若仍失败，请稍后重试或联系站点。'
+  }
+
   const target = named ? `${named} ` : '该站 '
   const panel = '（锅巴面板：中转站签到 → 代理设置）'
   if (!cfg.url) {
