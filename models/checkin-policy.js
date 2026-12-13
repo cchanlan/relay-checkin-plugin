@@ -12,6 +12,12 @@ export function isChatflows(account) {
   try { return new URL(account.baseUrl).hostname === 'ai.chatflowsai.com' } catch { return false }
 }
 
+export const QINGXIANG_ORIGIN = 'https://gogo.aiqingxiang.xyz'
+
+export function isQingxiang(site) {
+  return site?.baseUrl === QINGXIANG_ORIGIN
+}
+
 // 宿主 cron 只负责唤醒，日期与时刻统一按北京时间计算，不依赖系统时区。
 export const SITE_CHECKIN_CRON = '0 * * * * *'
 export const SITE_CHECKIN_TASK_NAME = '中转站午后签到'

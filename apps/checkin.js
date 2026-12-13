@@ -1,5 +1,5 @@
 import { getConfig } from '../models/config.js'
-import { matchSkipHost } from '../models/checkin-policy.js'
+import { isQingxiang, matchSkipHost } from '../models/checkin-policy.js'
 import { touchEntry, upsertAccount, removeAccount, setAuto, setAccountAuto, accountLabel, persist, setPushGroup, rememberGroup } from '../models/store.js'
 import { probeAccount, probeSessionAccount, probeSub2apiSite, normalizeBaseUrl, getAdapter, cookieTypeForHost, preferredBindingForHost, isMintHost, isApikeyCasaSite, bindingRestrictionForSite } from '../models/adapters/index.js'
 import { checkinEntry, checkinAccountResults, combineCheckinResults, queryEntry, refreshBalances } from '../models/executor.js'
@@ -507,6 +507,8 @@ export class RelayCheckinCore {
     if (isApikeyCasaSite(site)) return this.verifyApikeyCasaEmail(site, loginEmail, password)
     const restriction = bindingRestrictionForSite(site, 'email')
     if (restriction) return { ok: false, msg: restriction }
+    // 已知站点不因公开配置暂时不可用而回退到 AgentRouter 登录。
+    if (isQingxiang(site)) return this.verifySub2apiEmail(site, loginEmail, password, { siteName: '轻享AI' })
     if (cookieTypeForHost(site.host) !== 'agentrouter') {
       const probe = await guardHang(probeSub2apiSite(site.baseUrl), '识别站点类型')
       if (probe.ok) return await this.verifySub2apiEmail(site, loginEmail, password, probe)
@@ -545,6 +547,7 @@ export class RelayCheckinCore {
     try {
       const login = await guardHang(getAdapter('sub2api').login(account), `登录 ${probe.siteName || 'Sub2API'} 站点`)
       if (!login.ok) {
+        if (isQingxiang(site)) return login
         // 过码失败是这类站点最常见的失败原因，且与账号密码对不对无关，
         // 单说「登录失败」会让用户反复怀疑密码。附上重试与站点差异说明。
         const turnstileFailed = /人机验证|Turnstile|显示环境/i.test(String(login.msg || ''))
@@ -684,6 +687,10 @@ export class RelayCheckinCore {
       }[kind] || `#中转添加 ${site.host} 令牌`
     const block = await getPrivateBlock(this.e)
     if (block && !block.passable) {
+      if (isQingxiang(site) && this.e.isGroup) {
+        await this.reply('私聊绑定被拦截，请联系机器人主人放行「中转绑定」，不要在群里发送密码。')
+        return
+      }
       if (this.e.isGroup) {
         const recallTip = getConfig().recallAdd ? '（机器人会尝试撤回）' : '（注意令牌会暴露在群里，建议发后自行撤回）'
         await this.reply(
@@ -764,6 +771,7 @@ export class RelayCheckinCore {
     const args = String(this.e.msg).trim().split(/\s+/).slice(1)
     const site = this.parseSite(args[0])
 
+    if (isQingxiang(site)) return this.addEmail()
     // casa 默认使用邮箱密码；显式传入 Auth token 的旧指令仍可使用。
     if (isApikeyCasaSite(site) && (args.length === 1 || String(args[1] || '').includes('@'))) {
       return this.addEmail()
@@ -915,8 +923,8 @@ export class RelayCheckinCore {
         await this.reply('站点地址格式不正确或被安全策略拒绝，例如：#中转添加邮箱 https://agentrouter.org')
         return true
       }
-      // casa 已由官方域名识别；其他非 AgentRouter 站点再探测 Sub2API。
-      if (!isApikeyCasaSite(site) && cookieTypeForHost(site.host) !== 'agentrouter') {
+      // 已知邮箱站点无需额外探测。
+      if (!isQingxiang(site) && !isApikeyCasaSite(site) && cookieTypeForHost(site.host) !== 'agentrouter') {
         const probe = await probeSub2apiSite(site.baseUrl).catch(() => ({ ok: false }))
         if (!probe.ok) {
           await this.reply('邮箱登录绑定仅用于 AgentRouter（agentrouter.org / *.air-outer.com）、Sub2API 与 apikey.casa 站点，其他站点请用 #中转添加 地址')
@@ -930,6 +938,10 @@ export class RelayCheckinCore {
     await this.recallIfGroup()
     if (!site) {
       await this.reply('请填写站点 HTTPS 根地址，例如：#中转添加邮箱 https://agentrouter.org 邮箱 站内密码')
+      return true
+    }
+    if (isQingxiang(site) && this.e.isGroup) {
+      await this.reply('请私聊发送 #中转添加邮箱 gogo.aiqingxiang.xyz，按提示补发邮箱和登录密码')
       return true
     }
     if (args.length !== 3) {

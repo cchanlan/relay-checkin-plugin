@@ -6,6 +6,7 @@ import anyrouter from './anyrouter.js'
 import sub2api from './sub2api.js'
 import mint from './mint.js'
 import apikeycasa from './apikeycasa.js'
+import { QINGXIANG_ORIGIN, isQingxiang } from '../checkin-policy.js'
 import { request } from './common.js'
 import { normalizeAndValidateBaseUrl } from '../url-security.js'
 import { isApikeyCasaHost, isApikeyCasaSite, APIKEY_CASA_AUTH_HINT } from '../apikeycasa-policy.js'
@@ -15,6 +16,7 @@ export { isApikeyCasaHost, isApikeyCasaSite, APIKEY_CASA_AUTH_HINT } from '../ap
 export { isNewApiAnyRouterHost, isNewApiAnyRouterSite, ANYROUTER_AUTH_HINT } from '../anyrouter-policy.js'
 
 export function bindingRestrictionForSite(site, kind) {
+  if (isQingxiang(site) && kind === 'cookie') return `轻享AI 请私聊发送 #中转添加邮箱 ${QINGXIANG_ORIGIN}，按提示补发邮箱和登录密码`
   return anyRouterBindingRestriction(site, kind) || casaBindingRestriction(site, kind)
 }
 
@@ -80,6 +82,10 @@ export function preferredBindingForHost(host) {
  * 规范化站点地址：去尾部斜杠、补 https://
  */
 export function normalizeBaseUrl(input) {
+  // 只接受轻享AI 已知的签到页，其他地址仍需根路径，保留原有 URL 安全校验。
+  const text = String(input || '').trim()
+  const page = text.replace(/^https:\/\//i, '').replace(/\/$/, '')
+  if (`https://${page}` === `${QINGXIANG_ORIGIN}/check-in`) input = QINGXIANG_ORIGIN
   return normalizeAndValidateBaseUrl(input)
 }
 

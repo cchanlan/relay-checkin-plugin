@@ -2,7 +2,7 @@ import { request } from './common.js'
 import { sub2apiLogin } from '../browser.js'
 import { persist } from '../store.js'
 import { logger } from '../../host/index.js'
-import { isChatflows } from '../checkin-policy.js'
+import { isChatflows, isQingxiang } from '../checkin-policy.js'
 
 /**
  * Sub2API（自研 Go 网关，前端标题 "Sub2API - AI API Gateway"）
@@ -38,9 +38,10 @@ const EXPIRY_SAFETY_MS = 5 * 60 * 1000
 const USER_CHECKIN_SHAPE = {
   name: 'user', kind: 'user', statusPath: '/user/checkin', claimPath: '/user/checkin'
 }
+const V1_SHAPE = { name: 'v1', statusPath: '/check-in/status', attemptPath: '', claimPath: '/check-in' }
 const CHECKIN_SHAPES = [
   { name: 'v2', statusPath: '/checkin/status', attemptPath: '/checkin/attempt', claimPath: '/checkin' },
-  { name: 'v1', statusPath: '/check-in/status', attemptPath: '', claimPath: '/check-in' },
+  V1_SHAPE,
   // 赞助商签到（tbe）：两段式，begin 拿 token 并声明曝光等待秒数，等满才能 claim。
   // 状态字段与前两代完全不同，单独解析；放最后以免影响老站点的形态探测顺序。
   {
@@ -152,8 +153,9 @@ async function ensureToken(account, { forceRenew = false, allowBrowser = true } 
   // 页面槽位占用；allowBrowser=false 的短超时场景同样适用
   if (hasLogin(account) && await captchaDisabled(account)) {
     const direct = await loginByPassword(account)
-    if (direct.ok) return { ok: true, token: direct.token }
+    if (direct.ok || isQingxiang(account)) return direct
   }
+  if (isQingxiang(account)) return { ok: false, msg: '无法确认轻享AI 登录设置或需要额外验证，请到站点检查后再试' }
 
   // 3) 浏览器过码重新登录
   if (!allowBrowser) {
@@ -277,17 +279,27 @@ async function captchaDisabled(account) {
  * 成功响应有两种形状：凭据位于 data 内，或直接位于顶层。两者都需兼容。
  */
 async function loginByPassword(account) {
+  const qingxiang = isQingxiang(account)
   const res = await request(apiUrl(account, '/auth/login'), {
     method: 'POST',
     body: { email: String(account.loginEmail || '').trim(), password: String(account.password || '') },
-    // 同上：登录可安全重发，只对明确否定的状态码重试。
-    retryStatuses: [502, 503, 504, 429],
-    maxRetry: 2,
-    retryDelayMs: 400
+    ...(qingxiang
+      ? { sensitive: true, retryBeforeSend: false }
+      : { retryStatuses: [502, 503, 504, 429], maxRetry: 2, retryDelayMs: 400 })
   })
   const json = res.json || {}
-  const failed = 'code' in json && json.code !== 0 && json.code !== '0'
+  const failed = typeof json !== 'object' || ('code' in json && json.code !== 0 && json.code !== '0')
   const data = json.data && typeof json.data === 'object' ? json.data : json
+  if (qingxiang) {
+    if (data.requires_2fa || data.temp_token) return { ok: false, msg: '轻享AI 账号需要二次验证，请到站点确认' }
+    if (res.status === 429) return { ok: false, msg: '轻享AI 登录过于频繁，请稍后重试' }
+    if (account.siteUserId != null && data.user?.id != null && String(account.siteUserId) !== String(data.user.id)) {
+      return { ok: false, msg: '轻享AI 登录账号与原绑定不一致，请重新绑定' }
+    }
+    if (res.status !== 200 || failed || !data.access_token || !data.refresh_token || !(Number(data.expires_in) > 0)) {
+      return { ok: false, msg: '轻享AI 登录失败，请检查邮箱和密码后重试' }
+    }
+  }
   if (!failed && data?.access_token) {
     applyTokens(account, data)
     if (data.user?.id != null) account.siteUserId = data.user.id
@@ -363,9 +375,13 @@ const adapter = {
   },
 
   async userInfo(account, { allowBrowser = true } = {}) {
-    const res = await authed(account, '/auth/me', { allowBrowser })
+    const res = await authed(account, '/auth/me', { allowBrowser, sensitive: isQingxiang(account) })
     if (res.authFailed) return { ok: false, msg: res.msg }
     const { ok, data, msg } = unwrap(res)
+    if (isQingxiang(account) && (res.status !== 200 || !ok || !data?.id
+      || (account.siteUserId != null && String(account.siteUserId) !== String(data.id)))) {
+      return { ok: false, msg: '未能核实轻享AI 账号信息，请检查绑定后重试' }
+    }
     if (!ok || !data) return { ok: false, msg: msg || '获取用户信息失败，请稍后重试' }
     return {
       ok: true,
@@ -380,6 +396,21 @@ const adapter = {
   },
 
   async getCheckinStatus(account) {
+    if (isQingxiang(account)) {
+      const res = await authed(account, V1_SHAPE.statusPath, { sensitive: true })
+      if (res.authFailed) return { supported: true, ok: false, msg: res.msg }
+      const { ok, data } = unwrap(res)
+      if (res.status !== 200 || !ok || typeof data?.checked_in_today !== 'boolean' || typeof data.enabled !== 'boolean') {
+        return { supported: true, ok: false, msg: '轻享AI 签到状态查询失败，请稍后重试' }
+      }
+      // 未签时 today_reward 只是预估值。缺少实发金额时仍能判断是否已签。
+      const amount = checkinAmount(data.today_reward)
+      return {
+        supported: true, ok: true, checked: data.checked_in_today, enabled: data.enabled,
+        awardText: data.checked_in_today && amount != null ? usd(amount) : null,
+        balanceText: balanceText(data), shape: V1_SHAPE
+      }
+    }
     const host = hostOf(account)
     const cached = checkinShapeCache.get(host)
     const knownShapes = host.toLowerCase().replace(/\.$/, '') === 'xingchiapi.com'
@@ -442,7 +473,8 @@ const adapter = {
       }
     }
 
-    const shape = status.shape || checkinShapeCache.get(hostOf(account)) || CHECKIN_SHAPES[1]
+    if (isQingxiang(account)) return qingxiangCheckin(account)
+    const shape = status.shape || checkinShapeCache.get(hostOf(account)) || V1_SHAPE
     if (shape.kind === 'omniai') return await omniaiCheckin(account, shape, status)
     if (shape.kind === 'tbe') return await tbeCheckin(account, shape, status)
     if (shape.kind === 'chatflows') return await chatflowsCheckin(account, shape)
@@ -526,6 +558,30 @@ const adapter = {
    */
   async renew(account) {
     return await renewByRefreshToken(account)
+  }
+}
+
+/** 轻享AI 签到页直接提交空请求，沿用刚查状态的登录凭据，结果不明仅由执行器读状态复核。 */
+async function qingxiangCheckin(account) {
+  const uncertain = { ok: true, already: false, confirmed: false, uncertain: true, msg: '轻享AI 签到未确认，请稍后查看站点状态' }
+  let res
+  try {
+    res = await request(apiUrl(account, V1_SHAPE.claimPath), {
+      method: 'POST', headers: { Authorization: `Bearer ${account.accessToken}` },
+      retryBeforeSend: false, sensitive: true
+    })
+  } catch { return uncertain }
+  const { ok, data } = unwrap(res)
+  if (res.status === 429) return { ok: false, already: false, msg: '轻享AI 签到过于频繁，请稍后重试' }
+  if (res.status === 401 || res.status === 403) return { ok: false, already: false, msg: '轻享AI 登录失效或无权签到，请到站点确认' }
+  if (res.status !== 200 || !ok) return uncertain
+  if (data?.already_checked_in === true) return { ok: true, already: true, confirmed: true }
+  const amount = checkinAmount(data?.reward_amount)
+  if (amount == null || (data.already_checked_in != null && data.already_checked_in !== false)) return uncertain
+  const bonus = data.koi_win?.won === true ? checkinAmount(data.koi_win.amount) : null
+  return {
+    ok: true, already: false, confirmed: true, awardText: usd(amount),
+    msg: bonus > 0 ? `锦鲤奖励 ${usd(bonus)}` : ''
   }
 }
 
