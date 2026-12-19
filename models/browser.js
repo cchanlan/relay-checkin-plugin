@@ -2748,6 +2748,7 @@ export async function sub2apiLogin(account, { siteKey = '', tokenOnly = false, a
   }
   const safeUrl = await assertSafeRequestUrl(account.baseUrl)
   const host = safeUrl.hostname
+  const siteLabel = account.type === 'openastra' ? 'OpenAstra' : 'Sub2API'
   // 实测过码耗时 17~100 秒且波动大，沿用可见验证的额度（默认 120 秒）而不是
   // 无头的 30 秒，否则大部分尝试会在拿到 token 之前被掐断。
   const timeoutSec = boundedSeconds(cfg.browser.turnstileInteractiveTimeoutSec, 120, 30, 600)
@@ -2794,7 +2795,7 @@ export async function sub2apiLogin(account, { siteKey = '', tokenOnly = false, a
     await withTimeout(page.setViewport({ width: 1365, height: 900 }), 15000, '设置浏览器窗口超时')
     // 这里刻意不做：setUserAgent / evaluateOnNewDocument(STEALTH_SCRIPT) / setExtraHTTPHeaders
 
-    logger.info(`[relay-checkin-plugin] Sub2API 人机验证启动: ${host}（最多 ${timeoutSec} 秒）`)
+    logger.info(`[relay-checkin-plugin] ${siteLabel} 人机验证启动: ${host}（最多 ${timeoutSec} 秒）`)
     await withTimeout(
       page.goto(`${safeUrl.origin}/login`, { waitUntil: 'domcontentloaded', timeout: 60000 }),
       70000,
@@ -2873,10 +2874,10 @@ export async function sub2apiLogin(account, { siteKey = '', tokenOnly = false, a
     const usedSec = ((Date.now() - started) / 1000).toFixed(1)
     if (!turnstileToken) {
       noteResult(host, false)
-      logger.warn(`[relay-checkin-plugin] Sub2API 人机验证未通过（已等待 ${usedSec} 秒）`)
+      logger.warn(`[relay-checkin-plugin] ${siteLabel} 人机验证未通过（已等待 ${usedSec} 秒）`)
       return { ok: false, msg: `人机验证未通过，请稍后重试` }
     }
-    logger.info(`[relay-checkin-plugin] Sub2API 人机验证已签发 token（${usedSec} 秒）`)
+    logger.info(`[relay-checkin-plugin] ${siteLabel} 人机验证已签发 token（${usedSec} 秒）`)
 
     if (tokenOnly) {
       noteResult(host, true)

@@ -13,9 +13,19 @@ export function isChatflows(account) {
 }
 
 export const QINGXIANG_ORIGIN = 'https://gogo.aiqingxiang.xyz'
+export const OPENASTRA_ORIGIN = 'https://www.openastra.cloud'
 
 export function isQingxiang(site) {
   return site?.baseUrl === QINGXIANG_ORIGIN
+}
+
+/** OpenAstra 使用 New API 的登录与签到接口，仅匹配指定官网域名。 */
+export function isOpenAstraSite(site) {
+  let host = String(site?.host || '').trim().toLowerCase().replace(/\.$/, '')
+  if (!host && site?.baseUrl) {
+    try { host = new URL(site.baseUrl).hostname.toLowerCase().replace(/\.$/, '') } catch {}
+  }
+  return host === 'www.openastra.cloud'
 }
 
 // 宿主 cron 只负责唤醒，日期与时刻统一按北京时间计算，不依赖系统时区。

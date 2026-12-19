@@ -6,7 +6,8 @@ import anyrouter from './anyrouter.js'
 import sub2api from './sub2api.js'
 import mint from './mint.js'
 import apikeycasa from './apikeycasa.js'
-import { QINGXIANG_ORIGIN, isQingxiang } from '../checkin-policy.js'
+import openastra from './openastra.js'
+import { QINGXIANG_ORIGIN, isOpenAstraSite, isQingxiang, OPENASTRA_ORIGIN } from '../checkin-policy.js'
 import { request } from './common.js'
 import { normalizeAndValidateBaseUrl } from '../url-security.js'
 import { isApikeyCasaHost, isApikeyCasaSite, APIKEY_CASA_AUTH_HINT } from '../apikeycasa-policy.js'
@@ -17,10 +18,11 @@ export { isNewApiAnyRouterHost, isNewApiAnyRouterSite, ANYROUTER_AUTH_HINT } fro
 
 export function bindingRestrictionForSite(site, kind) {
   if (isQingxiang(site) && kind === 'cookie') return `轻享AI 请私聊发送 #中转添加邮箱 ${QINGXIANG_ORIGIN}，按提示补发邮箱和登录密码`
+  if (isOpenAstraSite(site) && kind !== 'email') return `OpenAstra 请使用邮箱密码登录：#中转添加邮箱 ${OPENASTRA_ORIGIN}，按提示私聊补发邮箱和登录密码`
   return anyRouterBindingRestriction(site, kind) || casaBindingRestriction(site, kind)
 }
 
-const adapters = { newapi, veloera, generic, agentrouter, anyrouter, sub2api, mint, apikeycasa }
+const adapters = { newapi, veloera, generic, agentrouter, anyrouter, sub2api, mint, apikeycasa, openastra }
 
 export function getAdapter(type) {
   return adapters[type] || newapi
@@ -36,6 +38,7 @@ const restrictedApikeyCasa = {
 /** 旧错误类型不能继续邮箱登录/续期或探测通用签到；保留条目，明确要求重绑。 */
 export function getAccountAdapter(account) {
   // Preserve saved rows, but route both old session and newly bound token rows through the migrated adapter.
+  if (account?.type === 'openastra') return openastra
   if (isNewApiAnyRouterSite(account)) return anyrouter
   if (isApikeyCasaSite(account)) {
     return account.type === 'apikeycasa' && (!account.authMode || ['token', 'email'].includes(account.authMode))
@@ -70,6 +73,7 @@ export function isMintHost(host) {
  * apikey.casa 的令牌入口保留专用验证，邮箱入口独立登录；普通 new-api/Veloera 返回 null，继续自动探测。
  */
 export function preferredBindingForHost(host) {
+  if (isOpenAstraSite({ host })) return 'email'
   if (isApikeyCasaSite({ host }) || isNewApiAnyRouterHost(host)) return 'token'
   const type = cookieTypeForHost(host)
   if (type === 'anyrouter') return 'cookie'
@@ -82,10 +86,11 @@ export function preferredBindingForHost(host) {
  * 规范化站点地址：去尾部斜杠、补 https://
  */
 export function normalizeBaseUrl(input) {
-  // 只接受轻享AI 已知的签到页，其他地址仍需根路径，保留原有 URL 安全校验。
+  // 仅将已知站点的个人页地址归一到根地址，其他站点仍保留根路径安全限制。
   const text = String(input || '').trim()
   const page = text.replace(/^https:\/\//i, '').replace(/\/$/, '')
   if (`https://${page}` === `${QINGXIANG_ORIGIN}/check-in`) input = QINGXIANG_ORIGIN
+  if (`https://${page}`.toLowerCase() === `${OPENASTRA_ORIGIN}/profile`.toLowerCase()) input = OPENASTRA_ORIGIN
   return normalizeAndValidateBaseUrl(input)
 }
 

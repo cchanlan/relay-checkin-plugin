@@ -1,5 +1,5 @@
 import { getConfig } from '../models/config.js'
-import { isQingxiang, matchSkipHost } from '../models/checkin-policy.js'
+import { isOpenAstraSite, isQingxiang, matchSkipHost } from '../models/checkin-policy.js'
 import { touchEntry, upsertAccount, removeAccount, setAuto, setAccountAuto, accountLabel, persist, setPushGroup, rememberGroup } from '../models/store.js'
 import { probeAccount, probeSessionAccount, probeSub2apiSite, normalizeBaseUrl, getAdapter, cookieTypeForHost, preferredBindingForHost, isMintHost, isApikeyCasaSite, bindingRestrictionForSite } from '../models/adapters/index.js'
 import { checkinEntry, checkinAccountResults, combineCheckinResults, queryEntry, refreshBalances } from '../models/executor.js'
@@ -85,7 +85,7 @@ function rawText(e) {
 
 /**
  * 邮箱绑定要填的密码措辞：AgentRouter 特指「站内密码」（易与 GitHub/LinuxDO 混淆），
- * 其他走邮箱绑定的站点（Sub2API）就是普通登录密码。
+ * 其他走邮箱绑定的站点（Sub2API / OpenAstra）就是普通登录密码。
  */
 function emailPasswordLabel(site) {
   return cookieTypeForHost(site?.host) === 'agentrouter' ? 'AgentRouter站内密码' : '登录密码'
@@ -100,6 +100,9 @@ function specializedBindingHint(site) {
     return `检测到 ${site.host} 是 AnyRouter，请不要使用“#中转添加 令牌”。请改用：\n#中转添加cookie ${site.baseUrl}\n随后私聊发送：session值 用户ID`
   }
   if (kind === 'email') {
+    if (isOpenAstraSite(site)) {
+      return `检测到 ${site.host} 是 OpenAstra，请使用邮箱密码登录，不支持令牌绑定。请改用：\n#中转添加邮箱 ${site.baseUrl}\n随后私聊发送：邮箱 登录密码`
+    }
     return `检测到 ${site.host} 是 AgentRouter，普通令牌不能用于自动签到。请改用：\n#中转添加邮箱 ${site.baseUrl}\n随后私聊发送：邮箱 AgentRouter站内密码`
   }
   return null
@@ -503,10 +506,36 @@ export class RelayCheckinCore {
     } catch { return { ok: false, msg: 'apikey.casa 登录未完成，请稍后重试' } }
   }
 
+  async verifyOpenAstraEmail(site, loginEmail, password) {
+    const normalizedEmail = String(loginEmail || '').trim()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return { ok: false, msg: '邮箱格式不正确' }
+    }
+    if (!String(password || '')) return { ok: false, msg: '请输入登录密码' }
+    const account = {
+      name: site.host, baseUrl: site.baseUrl, type: 'openastra', authMode: 'email',
+      loginEmail: normalizedEmail, password, token: '', tokenExpiresAt: null,
+      authCookie: '', authSessionId: '', siteUserId: null, signPath: null, auto: true
+    }
+    try {
+      const adapter = getAdapter('openastra')
+      const login = await guardHang(adapter.login(account), '登录 OpenAstra')
+      if (!login.ok) return { ok: false, msg: login.msg || 'OpenAstra 登录失败，请稍后重试' }
+      const info = await guardHang(adapter.userInfo(account), '读取 OpenAstra 账号信息')
+      if (!info?.ok) return { ok: false, msg: info?.msg || '登录后读取 OpenAstra 账号信息失败，请稍后重试' }
+      if (!info.siteUserId) return { ok: false, msg: 'OpenAstra 未返回账号信息，请稍后重试' }
+      account.siteUserId = info.siteUserId
+      return { ok: true, account, info }
+    } catch {
+      return { ok: false, msg: 'OpenAstra 登录未完成，请稍后重试' }
+    }
+  }
+
   async verifyEmail(site, loginEmail, password) {
     if (isApikeyCasaSite(site)) return this.verifyApikeyCasaEmail(site, loginEmail, password)
     const restriction = bindingRestrictionForSite(site, 'email')
     if (restriction) return { ok: false, msg: restriction }
+    if (isOpenAstraSite(site)) return this.verifyOpenAstraEmail(site, loginEmail, password)
     // 已知站点不因公开配置暂时不可用而回退到 AgentRouter 登录。
     if (isQingxiang(site)) return this.verifySub2apiEmail(site, loginEmail, password, { siteName: '轻享AI' })
     if (cookieTypeForHost(site.host) !== 'agentrouter') {
@@ -687,8 +716,8 @@ export class RelayCheckinCore {
       }[kind] || `#中转添加 ${site.host} 令牌`
     const block = await getPrivateBlock(this.e)
     if (block && !block.passable) {
-      if (isQingxiang(site) && this.e.isGroup) {
-        await this.reply('私聊绑定被拦截，请联系机器人主人放行「中转绑定」，不要在群里发送密码。')
+      if ((isQingxiang(site) || isOpenAstraSite(site)) && this.e.isGroup) {
+        await this.reply('私聊绑定被拦截，请联系机器人主人放行「中转绑定」，不要在群里发送邮箱或密码。')
         return
       }
       if (this.e.isGroup) {
@@ -771,7 +800,7 @@ export class RelayCheckinCore {
     const args = String(this.e.msg).trim().split(/\s+/).slice(1)
     const site = this.parseSite(args[0])
 
-    if (isQingxiang(site)) return this.addEmail()
+    if (isQingxiang(site) || (isOpenAstraSite(site) && args.length === 1)) return this.addEmail()
     // casa 默认使用邮箱密码；显式传入 Auth token 的旧指令仍可使用。
     if (isApikeyCasaSite(site) && (args.length === 1 || String(args[1] || '').includes('@'))) {
       return this.addEmail()
@@ -924,10 +953,10 @@ export class RelayCheckinCore {
         return true
       }
       // 已知邮箱站点无需额外探测。
-      if (!isQingxiang(site) && !isApikeyCasaSite(site) && cookieTypeForHost(site.host) !== 'agentrouter') {
+      if (!isQingxiang(site) && !isOpenAstraSite(site) && !isApikeyCasaSite(site) && cookieTypeForHost(site.host) !== 'agentrouter') {
         const probe = await probeSub2apiSite(site.baseUrl).catch(() => ({ ok: false }))
         if (!probe.ok) {
-          await this.reply('邮箱登录绑定仅用于 AgentRouter（agentrouter.org / *.air-outer.com）、Sub2API 与 apikey.casa 站点，其他站点请用 #中转添加 地址')
+          await this.reply('邮箱登录绑定仅用于 OpenAstra、AgentRouter（agentrouter.org / *.air-outer.com）、Sub2API 与 apikey.casa 站点，其他站点请用 #中转添加 地址')
           return true
         }
       }
@@ -940,8 +969,11 @@ export class RelayCheckinCore {
       await this.reply('请填写站点 HTTPS 根地址，例如：#中转添加邮箱 https://agentrouter.org 邮箱 站内密码')
       return true
     }
-    if (isQingxiang(site) && this.e.isGroup) {
-      await this.reply('请私聊发送 #中转添加邮箱 gogo.aiqingxiang.xyz，按提示补发邮箱和登录密码')
+    if ((isQingxiang(site) || isOpenAstraSite(site)) && this.e.isGroup) {
+      const command = isOpenAstraSite(site)
+        ? '#中转添加邮箱 https://www.openastra.cloud'
+        : '#中转添加邮箱 gogo.aiqingxiang.xyz'
+      await this.reply(`请私聊发送 ${command}，按提示补发邮箱和登录密码；不要在群里发送密码`)
       return true
     }
     if (args.length !== 3) {

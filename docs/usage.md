@@ -7,7 +7,7 @@
 ## 相对上游新增
 
 - 同一份代码兼容 Yunzai NG（宿主依赖收进 `host/` 适配层）
-- 新增 **Sub2API** 站点与 `#中转添加刷新令牌`：邮箱密码或 refresh_token 绑定，续期不开浏览器
+- 新增 **OpenAstra** 邮箱密码绑定、网页登录态自动续期与 New API 每日签到；新增 **Sub2API** 站点与 `#中转添加刷新令牌`：邮箱密码或 refresh_token 绑定，续期不开浏览器
 - **AgentRouter**（`agentrouter.org` / `*.air-outer.com`）：邮箱站内密码登录签到。官方域名遇到代理或滑动验证问题时，可用 `#中转添加邮箱 https://ps.air-outer.com` 重新绑定国内备用域名并直连。
 - **OmniAI**（sub.omniai.cc）：支持邮箱密码绑定、自动续期和独立日历签到；已签不重复领取，奖励按站点实际返回的美元额度显示。
 - **星驰 API**（xingchiapi.com）：支持邮箱密码或 L 站登录后的 refresh_token 绑定，自动读取用户 ID、续期、签到与查询真实余额。
@@ -117,13 +117,13 @@ NG 侧另有面板配置与 `ctx.cron` 定时（改 cron 立即生效），出�
 ## 指令
 
 ```
-#中转添加 站点地址 [令牌]        可只发地址，轻享AI 和 casa 按提示私聊补邮箱密码
+#中转添加 站点地址 [令牌]        可只发地址，OpenAstra、轻享AI 和 casa 按提示私聊补邮箱密码
 #中转添加 apikey.casa 邮箱 密码   casa 邮箱登录，也可只发地址后按提示补发
 #中转添加邮箱 apikey.casa 邮箱 密码         apikey.casa 自动登录与续期（建议私聊）
 #中转添加 https://apikey.casa <Auth token>   apikey.casa 手动令牌绑定
 #中转添加cookie 站点地址 session  只认网页会话的魔改站
 #中转添加cookie 站点地址 auth_token值   薄荷公益站（up.x666.me），签到带转盘抽奖
-#中转添加邮箱 站点地址 邮箱 密码   AgentRouter / Sub2API / apikey.casa
+#中转添加邮箱 站点地址 邮箱 密码   OpenAstra / AgentRouter / Sub2API / apikey.casa
 #中转添加刷新令牌 站点地址 令牌     Sub2API，L 站登录或过不去码时用
 
 #中转签到 [序号]     不带序号签全部
@@ -198,6 +198,22 @@ NG 侧另有面板配置与 `ctx.cron` 定时（改 cron 立即生效），出�
 插件先刷新登录凭据，刷新失效后使用保存的邮箱密码重新登录。OmniAI 的“每日签到”是独立日历服务，
 插件按其状态判断可领、已签或暂停；奖励只显示实际领取金额，账户余额另外查询，不用月累计或明日预计金额代替。
 连续签到、漏签及每月重置后的奖励均由站点计算，插件不写死金额。领取结果不明时会查询状态确认，不自动重复领取。
+
+## OpenAstra
+
+OpenAstra 使用邮箱和站内登录密码。可私聊机器人发送：
+
+```text
+#中转添加 https://www.openastra.cloud/profile
+```
+
+也可使用 `#中转添加邮箱 https://www.openastra.cloud/profile`。插件会把个人页地址归一到官网根地址；
+按提示私聊发送 `邮箱 登录密码`，站点用户 ID 自动读取。绑定成功会立即尝试签到，之后沿用已有每日定时签到。
+不要在群聊中发送邮箱密码。
+
+OpenAstra 使用 New API 的邮箱登录、签到状态和每日签到接口。短期访问令牌由登录态刷新机制续期，
+刷新失效后使用已保存的邮箱密码重新登录。站点开启 Turnstile 时，登录和签到需要插件浏览器方案可用；
+账号启用两步验证时暂不支持自动登录。
 
 ## 星驰 API（xingchiapi.com）
 
