@@ -8,7 +8,7 @@
 
 ## 和上游有什么不同
 
-- **支持更多站点**：除 new-api、Veloera 等站点外，补充 OpenMinds、AI福利站、OpenAstra、Sub2API、轻享AI、OmniAI、星驰 API、apikey.casa、薄荷公益站等站点的绑定和签到适配。
+- **支持更多站点**：除 new-api、Veloera 等站点外，补充 OpenMinds、羊驼中转站、AI福利站、OpenAstra、Sub2API、轻享AI、OmniAI、星驰 API、apikey.casa、薄荷公益站等站点的绑定和签到适配。
 - **绑定方式更灵活**：按站点支持访问令牌、邮箱密码、刷新令牌或 Cookie；支持自动续期的站点会自动维护登录状态。
 - **按各站规则签到**：适配 ChatflowsAI 午间签到、UltraRouter 每日签到，以及部分 NewAPI 站点的免费每日抽奖。
 - **签到结果更明确**：区分已签到、跳过、余额缓存和结果未确认，领取结果不明时复查状态，避免直接重复领取。
@@ -58,6 +58,8 @@ Windows PowerShell 的安装命令见 [NG 安装说明](docs/usage.md#装在-yun
 轻享AI 可直接私聊发送 `#中转添加 https://gogo.aiqingxiang.xyz/check-in`，按提示发送邮箱和登录密码，详见[轻享AI 绑定说明](docs/usage.md#轻享ai)。
 
 OpenMinds 可私聊发送 `#中转添加 https://openminds.one`，按提示补发邮箱和登录密码；每日领取按站点规则补满美元额度，不累积，详见[OpenMinds 绑定说明](docs/usage.md#openminds)。
+
+羊驼中转站（a.yt8.top）可私聊发送 `#中转添加 https://a.yt8.top`，按提示补发邮箱和登录密码；支持自动续期和每日签到，详见[羊驼中转站绑定说明](docs/usage.md#羊驼中转站ayt8top)。
 
 AI福利站可私聊发送 `#中转添加 https://apifuli.com`，按提示补发邮箱和登录密码；支持自动续期，签到奖励与余额按网页人民币单位显示，详见[AI福利站绑定说明](docs/usage.md#ai福利站)。
 

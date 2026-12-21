@@ -1,5 +1,5 @@
 import { getConfig } from '../models/config.js'
-import { isOpenMinds, isApifuli, isOpenAstraSite, isQingxiang, matchSkipHost } from '../models/checkin-policy.js'
+import { isOpenMinds, isApifuli, isOpenAstraSite, isQingxiang, isYt8, matchSkipHost } from '../models/checkin-policy.js'
 import { touchEntry, upsertAccount, removeAccount, setAuto, setAccountAuto, accountLabel, persist, setPushGroup, rememberGroup } from '../models/store.js'
 import { probeAccount, probeSessionAccount, probeSub2apiSite, normalizeBaseUrl, getAdapter, cookieTypeForHost, preferredBindingForHost, isMintHost, isApikeyCasaSite, bindingRestrictionForSite } from '../models/adapters/index.js'
 import { checkinEntry, checkinAccountResults, combineCheckinResults, queryEntry, refreshBalances } from '../models/executor.js'
@@ -100,6 +100,9 @@ function specializedBindingHint(site) {
     return `检测到 ${site.host} 是 AnyRouter，请不要使用“#中转添加 令牌”。请改用：\n#中转添加cookie ${site.baseUrl}\n随后私聊发送：session值 用户ID`
   }
   if (kind === 'email') {
+    if (isYt8(site)) {
+      return `羊驼中转站请使用邮箱密码登录：#中转添加邮箱 ${site.baseUrl}，按提示私聊补发邮箱和登录密码`
+    }
     if (isOpenMinds(site)) {
       return `OpenMinds 请使用邮箱密码登录：#中转添加邮箱 ${site.baseUrl}，按提示私聊补发邮箱和登录密码`
     }
@@ -541,6 +544,7 @@ export class RelayCheckinCore {
     if (isOpenAstraSite(site)) return this.verifyOpenAstraEmail(site, loginEmail, password)
     // 已知站点不因公开配置暂时不可用而回退到 AgentRouter 登录。
     if (isOpenMinds(site)) return this.verifySub2apiEmail(site, loginEmail, password, { siteName: 'OpenMinds' })
+    if (isYt8(site)) return this.verifySub2apiEmail(site, loginEmail, password, { siteName: '羊驼中转站' })
     if (isApifuli(site)) return this.verifySub2apiEmail(site, loginEmail, password, { siteName: 'AI福利站' })
     if (isQingxiang(site)) return this.verifySub2apiEmail(site, loginEmail, password, { siteName: '轻享AI' })
     if (cookieTypeForHost(site.host) !== 'agentrouter') {
@@ -721,7 +725,7 @@ export class RelayCheckinCore {
       }[kind] || `#中转添加 ${site.host} 令牌`
     const block = await getPrivateBlock(this.e)
     if (block && !block.passable) {
-      if ((isOpenMinds(site) || isQingxiang(site) || isApifuli(site) || isOpenAstraSite(site)) && this.e.isGroup) {
+      if ((isOpenMinds(site) || isQingxiang(site) || isApifuli(site) || isOpenAstraSite(site) || isYt8(site)) && this.e.isGroup) {
         await this.reply('私聊绑定被拦截，请联系机器人主人放行「中转绑定」，不要在群里发送邮箱或密码。')
         return
       }
@@ -805,7 +809,7 @@ export class RelayCheckinCore {
     const args = String(this.e.msg).trim().split(/\s+/).slice(1)
     const site = this.parseSite(args[0])
 
-    if (isOpenMinds(site) || isQingxiang(site) || isApifuli(site) || (isOpenAstraSite(site) && args.length === 1)) return this.addEmail()
+    if (isOpenMinds(site) || isQingxiang(site) || isApifuli(site) || (isYt8(site) && args.length === 1) || (isOpenAstraSite(site) && args.length === 1)) return this.addEmail()
     // casa 默认使用邮箱密码；显式传入 Auth token 的旧指令仍可使用。
     if (isApikeyCasaSite(site) && (args.length === 1 || String(args[1] || '').includes('@'))) {
       return this.addEmail()
@@ -958,7 +962,7 @@ export class RelayCheckinCore {
         return true
       }
       // 已知邮箱站点无需额外探测。
-      if (!isOpenMinds(site) && !isQingxiang(site) && !isApifuli(site) && !isOpenAstraSite(site) && !isApikeyCasaSite(site) && cookieTypeForHost(site.host) !== 'agentrouter') {
+      if (!isOpenMinds(site) && !isQingxiang(site) && !isApifuli(site) && !isOpenAstraSite(site) && !isYt8(site) && !isApikeyCasaSite(site) && cookieTypeForHost(site.host) !== 'agentrouter') {
         const probe = await probeSub2apiSite(site.baseUrl).catch(() => ({ ok: false }))
         if (!probe.ok) {
           await this.reply('邮箱登录绑定仅用于 OpenMinds、AI福利站、OpenAstra、AgentRouter（agentrouter.org / *.air-outer.com）、Sub2API 与 apikey.casa 站点，其他站点请用 #中转添加 地址')
@@ -974,7 +978,7 @@ export class RelayCheckinCore {
       await this.reply('请填写站点 HTTPS 根地址，例如：#中转添加邮箱 https://agentrouter.org 邮箱 站内密码')
       return true
     }
-    if ((isOpenMinds(site) || isQingxiang(site) || isApifuli(site) || isOpenAstraSite(site)) && this.e.isGroup) {
+    if ((isOpenMinds(site) || isQingxiang(site) || isApifuli(site) || isOpenAstraSite(site) || isYt8(site)) && this.e.isGroup) {
       const command = isOpenAstraSite(site)
         ? '#中转添加邮箱 https://www.openastra.cloud'
         : `#中转添加邮箱 ${site.baseUrl}`

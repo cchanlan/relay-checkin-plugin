@@ -7,7 +7,7 @@ import sub2api from './sub2api.js'
 import mint from './mint.js'
 import apikeycasa from './apikeycasa.js'
 import openastra from './openastra.js'
-import { OPENMINDS_ORIGIN, isOpenMinds, APIFULI_ORIGIN, isApifuli, QINGXIANG_ORIGIN, isOpenAstraSite, isQingxiang, OPENASTRA_ORIGIN } from '../checkin-policy.js'
+import { OPENMINDS_ORIGIN, isOpenMinds, APIFULI_ORIGIN, isApifuli, QINGXIANG_ORIGIN, isOpenAstraSite, isQingxiang, OPENASTRA_ORIGIN, YT8_ORIGIN, isYt8 } from '../checkin-policy.js'
 import { request } from './common.js'
 import { normalizeAndValidateBaseUrl } from '../url-security.js'
 import { isApikeyCasaHost, isApikeyCasaSite, APIKEY_CASA_AUTH_HINT } from '../apikeycasa-policy.js'
@@ -21,6 +21,7 @@ export function bindingRestrictionForSite(site, kind) {
   if (isApifuli(site) && kind !== 'email') return `AI福利站请使用邮箱密码登录：#中转添加邮箱 ${APIFULI_ORIGIN}，按提示私聊补发邮箱和登录密码`
   if (isQingxiang(site) && kind === 'cookie') return `轻享AI 请私聊发送 #中转添加邮箱 ${QINGXIANG_ORIGIN}，按提示补发邮箱和登录密码`
   if (isOpenAstraSite(site) && kind !== 'email') return `OpenAstra 请使用邮箱密码登录：#中转添加邮箱 ${OPENASTRA_ORIGIN}，按提示私聊补发邮箱和登录密码`
+  if (isYt8(site) && (kind === 'token' || kind === 'cookie')) return `羊驼中转站请使用邮箱密码登录：#中转添加邮箱 ${YT8_ORIGIN}，按提示私聊补发邮箱和登录密码`
   return anyRouterBindingRestriction(site, kind) || casaBindingRestriction(site, kind)
 }
 
@@ -75,7 +76,7 @@ export function isMintHost(host) {
  * apikey.casa 的令牌入口保留专用验证，邮箱入口独立登录；普通 new-api/Veloera 返回 null，继续自动探测。
  */
 export function preferredBindingForHost(host) {
-  if (isOpenMinds({ host }) || isApifuli({ host }) || isOpenAstraSite({ host })) return 'email'
+  if (isOpenMinds({ host }) || isApifuli({ host }) || isOpenAstraSite({ host }) || isYt8({ host })) return 'email'
   if (isApikeyCasaSite({ host }) || isNewApiAnyRouterHost(host)) return 'token'
   const type = cookieTypeForHost(host)
   if (type === 'anyrouter') return 'cookie'
@@ -95,6 +96,7 @@ export function normalizeBaseUrl(input) {
   if (`https://${page}`.toLowerCase() === `${OPENASTRA_ORIGIN}/profile`.toLowerCase()) input = OPENASTRA_ORIGIN
   if (`https://${page}`.toLowerCase() === `${APIFULI_ORIGIN}/checkin`) input = APIFULI_ORIGIN
   if (`https://${page}`.toLowerCase() === `${OPENMINDS_ORIGIN}/claim`) input = OPENMINDS_ORIGIN
+  if (`https://${page}`.toLowerCase() === `${YT8_ORIGIN}/checkin`) input = YT8_ORIGIN
   return normalizeAndValidateBaseUrl(input)
 }
 

@@ -2,7 +2,7 @@ import { request } from './common.js'
 import { sub2apiLogin } from '../browser.js'
 import { persist } from '../store.js'
 import { logger } from '../../host/index.js'
-import { isOpenMinds, isApifuli, isChatflows, isQingxiang } from '../checkin-policy.js'
+import { isOpenMinds, isApifuli, isChatflows, isQingxiang, isYt8 } from '../checkin-policy.js'
 
 /**
  * Sub2API（自研 Go 网关，前端标题 "Sub2API - AI API Gateway"）
@@ -37,6 +37,10 @@ const EXPIRY_SAFETY_MS = 5 * 60 * 1000
 // 探测顺序：新版在前。命中后按 host 缓存，避免每轮签到都白打一次 404
 const USER_CHECKIN_SHAPE = {
   name: 'user', kind: 'user', statusPath: '/user/checkin', claimPath: '/user/checkin'
+}
+// 羊驼中转站：状态和领取分成两个路径，状态字段带连续签到日历。
+const YT8_SHAPE = {
+  name: 'yt8', kind: 'yt8', statusPath: '/user/checkin/status', claimPath: '/user/checkin'
 }
 const V1_SHAPE = { name: 'v1', statusPath: '/check-in/status', attemptPath: '', claimPath: '/check-in' }
 const CHECKIN_SHAPES = [
@@ -432,7 +436,8 @@ const adapter = {
     const cached = checkinShapeCache.get(host)
     const knownShapes = host.toLowerCase().replace(/\.$/, '') === 'xingchiapi.com'
       ? [USER_CHECKIN_SHAPE] : CHECKIN_SHAPES
-    const shapes = host.toLowerCase().replace(/\.$/, '') === 'sub.omniai.cc' ? [OMNIAI_SHAPE]
+    const shapes = isYt8(account) ? [YT8_SHAPE]
+      : host.toLowerCase().replace(/\.$/, '') === 'sub.omniai.cc' ? [OMNIAI_SHAPE]
       : isChatflows(account) ? [CHATFLOWS_SHAPE] : (cached ? [cached] : knownShapes)
     for (let i = 0; i < shapes.length; i++) {
       const shape = shapes[i]
@@ -449,7 +454,8 @@ const adapter = {
       // 只有 404 才算「这个形态不对」，其余状态码都按当前形态解析
       if (res.status === 404 && !isLast) continue
       if (res.status === 404) return { supported: false }
-      const parsedStatus = shape.kind === 'omniai' ? parseOmniaiStatus(res)
+      const parsedStatus = shape.kind === 'yt8' ? parseYt8CheckinStatus(res)
+        : shape.kind === 'omniai' ? parseOmniaiStatus(res)
         : shape.kind === 'user' ? parseUserCheckinStatus(res)
         : shape.kind === 'chatflows' ? parseChatflowsStatus(res)
         : shape.kind === 'tbe' ? parseTbeStatus(res) : parseCheckinStatus(res)
@@ -494,6 +500,7 @@ const adapter = {
     if (isApifuli(account)) return apifuliCheckin(account)
     if (isQingxiang(account)) return qingxiangCheckin(account)
     const shape = status.shape || checkinShapeCache.get(hostOf(account)) || V1_SHAPE
+    if (shape.kind === 'yt8') return await yt8Checkin(account, shape, status)
     if (shape.kind === 'omniai') return await omniaiCheckin(account, shape, status)
     if (shape.kind === 'tbe') return await tbeCheckin(account, shape, status)
     if (shape.kind === 'chatflows') return await chatflowsCheckin(account, shape)
@@ -668,6 +675,69 @@ export function parseUserCheckinStatus(res) {
     supported: true, ok: true, enabled: data.enabled, checked: data.claimed_today,
     captchaRequired: false, awardText: null, balanceText: null
   }
+}
+
+/**
+ * 羊驼中转站签到状态。字段与普通 user/checkin 不同：
+ * checked_in_today 表示今日已签，today_reward 是今日奖励，balance 是网页余额。
+ * 未签时 today_reward 只是可领金额，不能当作已到账奖励展示。
+ */
+export function parseYt8CheckinStatus(res) {
+  const { ok, data } = unwrap(res)
+  if (res.status !== 200 || !ok || !data || typeof data !== 'object'
+    || typeof data.checked_in_today !== 'boolean') {
+    return { supported: true, ok: false, msg: '羊驼中转站签到状态返回异常，请稍后重试' }
+  }
+  const reward = checkinAmount(data.today_reward)
+  return {
+    supported: true, ok: true,
+    enabled: data.enabled !== false,
+    checked: data.checked_in_today,
+    captchaRequired: false,
+    awardText: data.checked_in_today && reward != null ? usd(reward) : null,
+    balanceText: usd(data.balance)
+  }
+}
+
+async function yt8Checkin(account, shape, status) {
+  const uncertain = () => ({
+    ok: true, already: false, confirmed: false, uncertain: true,
+    msg: '羊驼中转站签到未确认，请稍后查询站点状态'
+  })
+  let res
+  try {
+    // 与网页一致：空请求体，单次提交；断线或 5xx 交给执行器只读复核。
+    res = await authed(account, shape.claimPath, {
+      method: 'POST', retryBeforeSend: false, sensitive: true
+    })
+  } catch { return uncertain() }
+  if (res.authFailed) return { ok: false, already: false, msg: res.msg }
+  const { ok, data, reason } = unwrap(res)
+  if (res.status === 409 || /ALREADY|CHECKIN_ALREADY/i.test(String(reason))) {
+    try {
+      const state = await authed(account, shape.statusPath, { sensitive: true })
+      const checked = state.authFailed ? null : parseYt8CheckinStatus(state)
+      if (checked?.ok && checked.checked) {
+        return {
+          ok: true, already: true, confirmed: true,
+          awardText: checked.awardText, balanceText: checked.balanceText
+        }
+      }
+    } catch { return uncertain() }
+    return { ok: false, already: false, msg: '站点未确认今日签到，请稍后查询' }
+  }
+  const reward = checkinAmount(data?.reward)
+  if (res.status === 429) return { ok: false, already: false, msg: '羊驼中转站签到过于频繁，请稍后重试' }
+  if (res.status === 401 || res.status === 403) return { ok: false, already: false, msg: '羊驼中转站登录失效或无权签到，请到站点确认' }
+  if (res.status >= 200 && res.status < 300 && ok && reward != null) {
+    return {
+      ok: true, already: false, confirmed: true,
+      awardText: usd(reward), balanceText: usd(data?.balance)
+    }
+  }
+  // 不转发站点任意 message，避免把内部字段或敏感内容带到结果图和日志。
+  if (res.status >= 400 && res.status < 500) return { ok: false, already: false, msg: '站点未完成签到，请稍后重试' }
+  return uncertain()
 }
 
 async function userCheckin(account, shape) {
