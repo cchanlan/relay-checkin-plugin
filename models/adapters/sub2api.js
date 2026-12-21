@@ -2,7 +2,7 @@ import { request } from './common.js'
 import { sub2apiLogin } from '../browser.js'
 import { persist } from '../store.js'
 import { logger } from '../../host/index.js'
-import { isApifuli, isChatflows, isQingxiang } from '../checkin-policy.js'
+import { isOpenMinds, isApifuli, isChatflows, isQingxiang } from '../checkin-policy.js'
 
 /**
  * Sub2API（自研 Go 网关，前端标题 "Sub2API - AI API Gateway"）
@@ -157,7 +157,7 @@ async function ensureToken(account, { forceRenew = false, allowBrowser = true } 
   // 页面槽位占用；allowBrowser=false 的短超时场景同样适用
   if (hasLogin(account) && await captchaDisabled(account)) {
     const direct = await loginByPassword(account)
-    if (direct.ok || strictEmailSiteName(account)) return direct
+    if (direct.ok || strictEmailSiteName(account) || isOpenMinds(account)) return direct
   }
   if (strictEmailSiteName(account)) return { ok: false, msg: `无法确认${strictEmailSiteName(account)}登录设置或需要额外验证，请到站点检查后再试` }
 
@@ -180,7 +180,15 @@ async function ensureToken(account, { forceRenew = false, allowBrowser = true } 
   try {
     login = await sub2apiLogin(account)
   } catch (err) {
-    return { ok: false, msg: err?.message || String(err) }
+    return { ok: false, msg: isOpenMinds(account) ? 'OpenMinds 登录需要完成人机验证，请检查站点与插件浏览器环境后重试' : err?.message || String(err) }
+  }
+  if (isOpenMinds(account)) {
+    if (!login.ok) return { ok: false, msg: 'OpenMinds 登录未完成：请确认邮箱密码；若需要人机验证，请启用插件浏览器方案后重试；开启二次验证的账号需到站点处理' }
+    const data = login.data
+    if (!validOpenMindsTokens(data) || !data.user?.id
+      || (account.siteUserId != null && String(account.siteUserId) !== String(data.user.id))) {
+      return { ok: false, msg: 'OpenMinds 登录凭据或账号信息无效，请重新绑定' }
+    }
   }
   if (!login.ok) return { ok: false, msg: login.msg }
   applyTokens(account, login.data)
@@ -283,7 +291,7 @@ async function captchaDisabled(account) {
  * 成功响应有两种形状：凭据位于 data 内，或直接位于顶层。两者都需兼容。
  */
 async function loginByPassword(account) {
-  const strictSite = strictEmailSiteName(account)
+  const strictSite = strictEmailSiteName(account) || (isOpenMinds(account) ? 'OpenMinds' : '')
   const res = await request(apiUrl(account, '/auth/login'), {
     method: 'POST',
     body: { email: String(account.loginEmail || '').trim(), password: String(account.password || '') },
@@ -382,12 +390,12 @@ const adapter = {
   },
 
   async userInfo(account, { allowBrowser = true } = {}) {
-    const res = await authed(account, '/auth/me', { allowBrowser, sensitive: Boolean(strictEmailSiteName(account)) })
+    const res = await authed(account, '/auth/me', { allowBrowser, sensitive: Boolean(strictEmailSiteName(account)) || isOpenMinds(account) })
     if (res.authFailed) return { ok: false, msg: res.msg }
     const { ok, data, msg } = unwrap(res)
-    if (strictEmailSiteName(account) && (res.status !== 200 || !ok || !data?.id
+    if ((strictEmailSiteName(account) || isOpenMinds(account)) && (res.status !== 200 || !ok || !data?.id
       || (account.siteUserId != null && String(account.siteUserId) !== String(data.id)))) {
-      return { ok: false, msg: `未能核实${strictEmailSiteName(account)}账号信息，请检查绑定后重试` }
+      return { ok: false, msg: `未能核实${strictEmailSiteName(account) || 'OpenMinds'}账号信息，请检查绑定后重试` }
     }
     if (!ok || !data) return { ok: false, msg: msg || '获取用户信息失败，请稍后重试' }
     return {
@@ -403,6 +411,7 @@ const adapter = {
   },
 
   async getCheckinStatus(account) {
+    if (isOpenMinds(account)) return openMindsStatus(account)
     if (isApifuli(account)) return apifuliStatus(account)
     if (isQingxiang(account)) {
       const res = await authed(account, V1_SHAPE.statusPath, { sensitive: true })
@@ -481,6 +490,7 @@ const adapter = {
       }
     }
 
+    if (isOpenMinds(account)) return openMindsCheckin(account, status)
     if (isApifuli(account)) return apifuliCheckin(account)
     if (isQingxiang(account)) return qingxiangCheckin(account)
     const shape = status.shape || checkinShapeCache.get(hostOf(account)) || V1_SHAPE
@@ -936,3 +946,54 @@ export function parseCheckinStatus(res) {
 
 export { balanceText as sub2apiBalanceText, unwrap as unwrapSub2api, hasLogin as hasSub2apiLogin }
 export default adapter
+
+/** OpenMinds 的 /claim/api 是独立裸 JSON 服务；每日补满，不领取邀请奖励。 */
+function validOpenMindsTokens(data) {
+  return data && typeof data.access_token === 'string' && data.access_token.trim()
+    && typeof data.refresh_token === 'string' && data.refresh_token.trim()
+    && Number.isFinite(Number(data.expires_in)) && Number(data.expires_in) > 0
+}
+
+async function openMindsStatus(account) {
+  let res
+  try {
+    res = await authed(account, '/status', { apiPrefix: '/claim/api', sensitive: true })
+  } catch { return { supported: true, ok: false, msg: 'OpenMinds 每日额度查询失败，请稍后重试' } }
+  if (res.authFailed) return { supported: true, ok: false, msg: res.msg }
+  const data = res.json
+  if (res.status !== 200 || !data || data.error || typeof data.enabled !== 'boolean'
+    || typeof data.claimed_today !== 'boolean'
+    || checkinAmount(data.available) == null || checkinAmount(data.balance) == null
+    || (data.claimed_today && checkinAmount(data.claimed_amount) == null)) {
+    return { supported: true, ok: false, msg: 'OpenMinds 每日额度状态无效或登录失效，请到站点检查' }
+  }
+  return {
+    supported: true, ok: true, enabled: data.enabled, checked: data.claimed_today,
+    available: Number(data.available), captchaRequired: false,
+    // target_usd 是补满目标，available 是预计可领；只有 claimed_amount 才是今日实际到账。
+    awardText: data.claimed_today ? usd(data.claimed_amount) : null,
+    balanceText: usd(data.balance)
+  }
+}
+
+async function openMindsCheckin(account, status) {
+  if (status.available < 0.01) return {
+    ok: true, already: true, confirmed: true, statusTextOverride: '余额已满',
+    msg: '当前余额已满，无需领取；每日额度不累积', balanceText: status.balanceText
+  }
+  const uncertain = { ok: true, already: false, confirmed: false, uncertain: true,
+    msg: 'OpenMinds 领取未确认，请稍后查看站点状态' }
+  let res
+  try {
+    // 领取 POST 不续期重发、不重试；执行器只读复核，避免重复领取。
+    res = await request(`${account.baseUrl}/claim/api/daily`, {
+      method: 'POST', headers: { Authorization: `Bearer ${account.accessToken}` },
+      maxRetry: 0, retryBeforeSend: false, sensitive: true
+    })
+  } catch { return uncertain }
+  if (res.status === 429) return { ok: false, already: false, msg: 'OpenMinds 领取过于频繁，请稍后重试' }
+  if (res.status === 401 || res.status === 403) return { ok: false, already: false, msg: 'OpenMinds 登录失效或无权领取，请到站点确认' }
+  const amount = checkinAmount(res.json?.amount)
+  if (res.status !== 200 || amount == null || res.json?.error) return uncertain
+  return { ok: true, already: false, confirmed: true, awardText: usd(amount) }
+}

@@ -14,6 +14,15 @@ export function isChatflows(account) {
 
 export const QINGXIANG_ORIGIN = 'https://gogo.aiqingxiang.xyz'
 export const OPENASTRA_ORIGIN = 'https://www.openastra.cloud'
+export const OPENMINDS_ORIGIN = 'https://openminds.one'
+
+/** OpenMinds 每日补额仅匹配官网。 */
+export function isOpenMinds(site) {
+  try {
+    return new URL(site?.baseUrl || `https://${site?.host}`).hostname.toLowerCase().replace(/\.$/, '') === 'openminds.one'
+  } catch { return false }
+}
+
 export const APIFULI_ORIGIN = 'https://apifuli.com'
 
 /** AI福利站只匹配官网，不匹配相似域名或任意子域名。 */
