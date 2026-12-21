@@ -14,6 +14,14 @@ export function isChatflows(account) {
 
 export const QINGXIANG_ORIGIN = 'https://gogo.aiqingxiang.xyz'
 export const OPENASTRA_ORIGIN = 'https://www.openastra.cloud'
+export const APIFULI_ORIGIN = 'https://apifuli.com'
+
+/** AI福利站只匹配官网，不匹配相似域名或任意子域名。 */
+export function isApifuli(site) {
+  try {
+    return new URL(site?.baseUrl || `https://${site?.host}`).hostname.toLowerCase().replace(/\.$/, '') === 'apifuli.com'
+  } catch { return false }
+}
 
 export function isQingxiang(site) {
   return site?.baseUrl === QINGXIANG_ORIGIN
