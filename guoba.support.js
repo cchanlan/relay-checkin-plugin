@@ -226,6 +226,14 @@ const schemas = [
     '走代理的域名',
     '需要走代理的站点域名关键字（按包含匹配），回车添加；不要加入 AgentRouter 国内备用域名 air-outer.com；留空 = 配置了代理后全部站点走代理'
   ),
+  {
+    field: 'skip.hosts',
+    label: '跳过签到的域名',
+    bottomHelpMessage: '命中这些关键字的站点只查余额、不发送签到请求（按包含匹配）；目前仅作展示',
+    component: 'GTags',
+    required: false,
+    componentProps: { allowAdd: false, allowDel: false }
+  },
   sw(
     'proxy.useForBrowser',
     '浏览器也走代理',
