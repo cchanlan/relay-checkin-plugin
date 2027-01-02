@@ -2,7 +2,7 @@ import { request } from './common.js'
 import { sub2apiLogin } from '../browser.js'
 import { persist } from '../store.js'
 import { logger } from '../../host/index.js'
-import { isOpenMinds, isApifuli, isChatflows, isQingxiang, isYt8 } from '../checkin-policy.js'
+import { isOpenMinds, isApifuli, isChatflows, isQingxiang, isYt8, isAjaxws } from '../checkin-policy.js'
 
 /**
  * Sub2API（自研 Go 网关，前端标题 "Sub2API - AI API Gateway"）
@@ -41,6 +41,10 @@ const USER_CHECKIN_SHAPE = {
 // 羊驼中转站：状态和领取分成两个路径，状态字段带连续签到日历。
 const YT8_SHAPE = {
   name: 'yt8', kind: 'yt8', statusPath: '/user/checkin/status', claimPath: '/user/checkin'
+}
+// bytejump：路径与通用 user 版相同，但已签字段和领取奖励字段不同。
+const AJAXWS_SHAPE = {
+  name: 'ajaxws', kind: 'ajaxws', statusPath: '/user/checkin', claimPath: '/user/checkin'
 }
 const V1_SHAPE = { name: 'v1', statusPath: '/check-in/status', attemptPath: '', claimPath: '/check-in' }
 const CHECKIN_SHAPES = [
@@ -131,7 +135,7 @@ function balanceText(data) {
 }
 
 function strictEmailSiteName(account) {
-  return isQingxiang(account) ? '轻享AI' : isApifuli(account) ? 'AI福利站' : ''
+  return isAjaxws(account) ? 'bytejump' : isQingxiang(account) ? '轻享AI' : isApifuli(account) ? 'AI福利站' : ''
 }
 
 function hasLogin(account) {
@@ -436,7 +440,7 @@ const adapter = {
     const cached = checkinShapeCache.get(host)
     const knownShapes = host.toLowerCase().replace(/\.$/, '') === 'xingchiapi.com'
       ? [USER_CHECKIN_SHAPE] : CHECKIN_SHAPES
-    const shapes = isYt8(account) ? [YT8_SHAPE]
+    const shapes = isAjaxws(account) ? [AJAXWS_SHAPE] : isYt8(account) ? [YT8_SHAPE]
       : host.toLowerCase().replace(/\.$/, '') === 'sub.omniai.cc' ? [OMNIAI_SHAPE]
       : isChatflows(account) ? [CHATFLOWS_SHAPE] : (cached ? [cached] : knownShapes)
     for (let i = 0; i < shapes.length; i++) {
@@ -444,7 +448,7 @@ const adapter = {
       const isLast = i + 1 >= shapes.length
       let res
       try {
-        res = await authed(account, shape.statusPath, { apiPrefix: shape.apiPrefix, sensitive: shape.kind === 'omniai' })
+        res = await authed(account, shape.statusPath, { apiPrefix: shape.apiPrefix, sensitive: shape.kind === 'omniai' || shape.kind === 'ajaxws' })
       } catch (err) {
         // 探测阶段的请求异常先让给下一个形态；到最后一个还失败才算真失败
         if (!isLast) continue
@@ -453,8 +457,9 @@ const adapter = {
       if (res.authFailed) return { supported: true, ok: false, msg: res.msg }
       // 只有 404 才算「这个形态不对」，其余状态码都按当前形态解析
       if (res.status === 404 && !isLast) continue
-      if (res.status === 404) return { supported: false }
-      const parsedStatus = shape.kind === 'yt8' ? parseYt8CheckinStatus(res)
+      if (res.status === 404 && shape.kind !== 'ajaxws') return { supported: false }
+      const parsedStatus = shape.kind === 'ajaxws' ? parseAjaxwsCheckinStatus(res)
+        : shape.kind === 'yt8' ? parseYt8CheckinStatus(res)
         : shape.kind === 'omniai' ? parseOmniaiStatus(res)
         : shape.kind === 'user' ? parseUserCheckinStatus(res)
         : shape.kind === 'chatflows' ? parseChatflowsStatus(res)
@@ -500,6 +505,7 @@ const adapter = {
     if (isApifuli(account)) return apifuliCheckin(account)
     if (isQingxiang(account)) return qingxiangCheckin(account)
     const shape = status.shape || checkinShapeCache.get(hostOf(account)) || V1_SHAPE
+    if (shape.kind === 'ajaxws') return await ajaxwsCheckin(account, shape)
     if (shape.kind === 'yt8') return await yt8Checkin(account, shape, status)
     if (shape.kind === 'omniai') return await omniaiCheckin(account, shape, status)
     if (shape.kind === 'tbe') return await tbeCheckin(account, shape, status)
@@ -661,6 +667,52 @@ function checkinAmount(value) {
   if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null
   const n = Number(value)
   return Number.isFinite(n) && n >= 0 ? n : null
+}
+
+/** bytejump 个人页：reward 是配置额度，不能把状态查询当作本次到账。 */
+export function parseAjaxwsCheckinStatus(res) {
+  const { ok, data } = unwrap(res)
+  if (res.status !== 200 || !ok || typeof data?.enabled !== 'boolean'
+    || typeof data.checked_in_today !== 'boolean'
+    || (data.enabled && checkinAmount(data.reward) == null)) {
+    return { supported: true, ok: false, msg: 'bytejump 签到状态查询失败，请稍后重试' }
+  }
+  return {
+    supported: true, ok: true, enabled: data.enabled, checked: data.checked_in_today,
+    captchaRequired: false, awardText: null, balanceText: null
+  }
+}
+
+async function ajaxwsCheckin(account, shape) {
+  const uncertain = () => ({
+    ok: true, already: false, confirmed: false, uncertain: true,
+    msg: 'bytejump 签到结果未确认，请稍后查询站点状态'
+  })
+  let res
+  try {
+    // 与网页一致：无请求体。发送后断线不重发，由执行器只读复核。
+    res = await authed(account, shape.claimPath, {
+      method: 'POST', retryBeforeSend: false, sensitive: true
+    })
+  } catch { return uncertain() }
+  if (res.authFailed) return { ok: false, already: false, msg: res.msg }
+  const { ok, data, reason } = unwrap(res)
+  if (res.status === 409 || /ALREADY|CHECKIN_ALREADY/i.test(String(reason))) {
+    try {
+      const state = await authed(account, shape.statusPath, { sensitive: true })
+      const checked = state.authFailed ? null : parseAjaxwsCheckinStatus(state)
+      if (checked?.ok && checked.checked) return { ok: true, already: true, confirmed: true }
+    } catch { return uncertain() }
+    return { ok: false, already: false, msg: 'bytejump 未确认今日签到，请稍后查询' }
+  }
+  const reward = checkinAmount(data?.reward)
+  if (res.status >= 200 && res.status < 300 && ok && reward != null) {
+    return { ok: true, already: false, confirmed: true, awardText: usd(reward), balanceText: null }
+  }
+  if (res.status === 429) return { ok: false, already: false, msg: 'bytejump 签到过于频繁，请稍后重试' }
+  if (res.status === 401 || res.status === 403) return { ok: false, already: false, msg: 'bytejump 登录失效或无权签到，请到站点确认' }
+  if (res.status >= 400 && res.status < 500) return { ok: false, already: false, msg: 'bytejump 未完成签到，请稍后重试' }
+  return uncertain()
 }
 
 export function parseUserCheckinStatus(res) {

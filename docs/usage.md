@@ -8,6 +8,7 @@
 
 - 同一份代码兼容 Yunzai NG（宿主依赖收进 `host/` 适配层）
 - **OpenMinds**（openminds.one）：邮箱密码登录与自动续期，独立每日补额；只领取每日额度，不代领邀请奖励。
+- **bytejump**（ai.ajaxws.xyz）：邮箱密码登录、自动续期与每日签到。
 - **羊驼中转站**（a.yt8.top）：邮箱密码登录与自动续期，独立每日签到；按站点状态避免重复领取。
 - **AI福利站**（apifuli.com）：邮箱密码登录、自动续期和每日签到，奖励与余额按站点人民币单位显示；只在私聊补发凭据。
 - 新增 **OpenAstra** 邮箱密码绑定、网页登录态自动续期与 New API 每日签到；新增 **Sub2API** 站点与 `#中转添加刷新令牌`：邮箱密码或 refresh_token 绑定，续期不开浏览器
@@ -120,13 +121,13 @@ NG 侧另有面板配置与 `ctx.cron` 定时（改 cron 立即生效），出�
 ## 指令
 
 ```
-#中转添加 站点地址 [令牌]        可只发地址，OpenMinds、羊驼中转站、AI福利站、OpenAstra、轻享AI 和 casa 按提示私聊补邮箱密码
+#中转添加 站点地址 [令牌]        可只发地址，bytejump、OpenMinds、羊驼中转站、AI福利站、OpenAstra、轻享AI 和 casa 按提示私聊补邮箱密码
 #中转添加 apikey.casa 邮箱 密码   casa 邮箱登录，也可只发地址后按提示补发
 #中转添加邮箱 apikey.casa 邮箱 密码         apikey.casa 自动登录与续期（建议私聊）
 #中转添加 https://apikey.casa <Auth token>   apikey.casa 手动令牌绑定
 #中转添加cookie 站点地址 session  只认网页会话的魔改站
 #中转添加cookie 站点地址 auth_token值   薄荷公益站（up.x666.me），签到带转盘抽奖
-#中转添加邮箱 站点地址 邮箱 密码   OpenMinds / 羊驼中转站 / AI福利站 / OpenAstra / AgentRouter / Sub2API / apikey.casa
+#中转添加邮箱 站点地址 邮箱 密码   bytejump / OpenMinds / 羊驼中转站 / AI福利站 / OpenAstra / AgentRouter / Sub2API / apikey.casa
 #中转添加刷新令牌 站点地址 令牌     Sub2API，L 站登录或过不去码时用
 
 #中转签到 [序号]     不带序号签全部
@@ -201,6 +202,21 @@ NG 侧另有面板配置与 `ctx.cron` 定时（改 cron 立即生效），出�
 插件先刷新登录凭据，刷新失效后使用保存的邮箱密码重新登录。OmniAI 的“每日签到”是独立日历服务，
 插件按其状态判断可领、已签或暂停；奖励只显示实际领取金额，账户余额另外查询，不用月累计或明日预计金额代替。
 连续签到、漏签及每月重置后的奖励均由站点计算，插件不写死金额。领取结果不明时会查询状态确认，不自动重复领取。
+
+## bytejump（ai.ajaxws.xyz）
+
+私聊机器人发送：
+
+```text
+#中转添加邮箱 https://ai.ajaxws.xyz
+```
+
+收到提示后，继续私聊发送 `邮箱 登录密码`。也支持 `#中转添加 https://ai.ajaxws.xyz`，按提示补发邮箱和登录密码。
+请使用本站注册的邮箱和登录密码，不是邮箱授权码、API 密钥或 Cookie；请勿在群聊发送密码。
+
+绑定成功后会立即尝试签到，后续按插件定时设置自动签到；登录凭据自动续期。
+已签到不会重复领取，奖励以站点实际返回为准，余额按美元显示。
+如开启登录人机验证或二次验证，请先到站点处理，再重新绑定。
 
 ## 羊驼中转站（a.yt8.top）
 

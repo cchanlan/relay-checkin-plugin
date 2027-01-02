@@ -16,6 +16,15 @@ export const QINGXIANG_ORIGIN = 'https://gogo.aiqingxiang.xyz'
 export const OPENASTRA_ORIGIN = 'https://www.openastra.cloud'
 export const OPENMINDS_ORIGIN = 'https://openminds.one'
 
+export const AJAXWS_ORIGIN = 'https://ai.ajaxws.xyz'
+
+/** bytejump 的邮箱登录与个人页签到仅匹配指定站点。 */
+export function isAjaxws(site) {
+  try {
+    return new URL(site?.baseUrl || `https://${site?.host}`).hostname.toLowerCase().replace(/\.$/, '') === 'ai.ajaxws.xyz'
+  } catch { return false }
+}
+
 export const YT8_ORIGIN = 'https://a.yt8.top'
 
 /** 羊驼中转站使用 Sub2API 的邮箱密码登录与独立日历签到，仅匹配指定域名。 */
